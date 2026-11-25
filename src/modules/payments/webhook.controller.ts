@@ -1,52 +1,25 @@
 import { Request, Response } from "express";
-import {
-  verifyBookPayment,
-  verifySubscriptionPayment,
-} from "./payment.service.js";
+import { verifyBookPayment, verifySubscriptionPayment } from "./payment.service.js";
+import { paymentResultUrl, PaymentPendingError } from "./payment-result.js";
 
-export const verifyBookPaymentController = async (
-  req: Request,
-  res: Response,
-) => {
+export const verifyBookPaymentController = async (req: Request, res: Response) => {
+  const reference = String(req.params.tx_ref);
   try {
-    const tx_ref = req.params.tx_ref;
-
-    const success = await verifyBookPayment(tx_ref);
-
-    if (success) {
-      // return res.redirect("http://localhost:3000/payment-success");
-      return res.redirect(process.env.PAYMENT_RETURN_URL || "https://missionfornation.org/payment-result?status=success");
-    }
-
-    // return res.redirect("http://localhost:3000/payment-failed");
-    return res.redirect(process.env.PAYMENT_RETURN_URL || "https://missionfornation.org/payment-result?status=failed");
+    const success = await verifyBookPayment(reference);
+    return res.redirect(paymentResultUrl(success ? "success" : "failed", "book", reference));
   } catch (error) {
-    console.error("verifyBookPaymentController error:", error);
-    // return res.redirect("http://localhost:3000/payment-failed");
-    return res.redirect("http://www.google.com/search?q=payment+failed");
+    console.error("Book payment verification failed:", error);
+    return res.redirect(paymentResultUrl(error instanceof PaymentPendingError ? "pending" : "failed", "book", reference));
   }
 };
 
-export const verifySubscriptionController = async (
-  req: Request,
-  res: Response,
-) => {
-  console.log(
-    "verifySubscriptionController called with tx_ref:",
-    req.params.tx_ref,
-  );
+export const verifySubscriptionController = async (req: Request, res: Response) => {
+  const reference = String(req.params.tx_ref);
   try {
-    const tx_ref = req.params.tx_ref;
-
-    const success = await verifySubscriptionPayment(tx_ref);
-
-    if (success) {
-      return res.redirect(process.env.PAYMENT_RETURN_URL || "https://missionfornation.org/payment-result?status=success");
-    }
-
-    return res.redirect(process.env.PAYMENT_RETURN_URL || "https://missionfornation.org/payment-result?status=failed");
+    const success = await verifySubscriptionPayment(reference);
+    return res.redirect(paymentResultUrl(success ? "success" : "failed", "subscription", reference));
   } catch (error) {
-    console.error("verifySubscriptionController error:", error);
-    return res.redirect(process.env.PAYMENT_RETURN_URL || "https://missionfornation.org/payment-result?status=failed");
+    console.error("Subscription payment verification failed:", error);
+    return res.redirect(paymentResultUrl(error instanceof PaymentPendingError ? "pending" : "failed", "subscription", reference));
   }
 };

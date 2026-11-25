@@ -1,42 +1,8 @@
 import { Request, Response } from "express";
 import BookService from "./book.service.js";
-import cloudinary from "../../config/cloudinary.js";
 import jwt from "jsonwebtoken";
 import { ENV } from "../../config/env.js";
 import { privateBookFilePath, uploadedBookFileRef, uploadedMediaUrl } from "../../middlewares/upload.js";
-
-/**
- * Helper to extract Public ID from a Cloudinary URL
- * Example: https://res.cloudinary.com/.../v123/books/files/xyz.pdf -> books/files/xyz
- */
-const extractPublicId = (url: string): string => {
-  if (!url) return "";
-
-  // Look for your specific folder path
-  const folderMatch = url.match(/books\/files\/[^.]+/);
-  if (folderMatch) {
-    return folderMatch[0]; // returns 'books/files/r8hopmyxjrbuelq6qxp0'
-  }
-
-  // Fallback for older formats
-  const parts = url.split("/");
-  return parts[parts.length - 1].split(".")[0];
-};
-
-export const getBookViewUrl = (fileUrl: string) => {
-  // Existing Cloudinary books keep their signed links after local uploads are enabled.
-  if (!fileUrl.startsWith("https://res.cloudinary.com/")) return fileUrl;
-  const publicId = extractPublicId(fileUrl);
-
-  // Generate a signed URL using the v2 API
-  // Note: Ensure the file was uploaded as resource_type: 'image' and type: 'authenticated'
-  return cloudinary.utils.private_download_url(publicId, "pdf", {
-    resource_type: "image",
-    type: "authenticated",
-    expires_at: Math.floor(Date.now() / 1000) + 3600, // 1 hour expiration
-    attachment: false, // Ensures browser opens it inline
-  });
-};
 
 // ================= STORE =================
 
@@ -138,8 +104,11 @@ export class BookController {
         return res.status(404).json({ message: "Book file not found" });
       }
 
-      const signedUrl = book.fileUrl.startsWith("private:")
-        ? (() => {
+      if (!book.fileUrl.startsWith("private:")) {
+        return res.status(409).json({ success: false, message: "This book file must be uploaded again by an administrator" });
+      }
+      const signedUrl =
+        (() => {
             const token = jwt.sign(
               { kind: "book-file", bookId, reference: book.fileUrl },
               ENV.JWT_SECRET,
@@ -147,8 +116,7 @@ export class BookController {
             );
             const origin = process.env.BASE_URL?.trim() || `${req.protocol}://${req.get("host")}`;
             return `${origin.replace(/\/+$/, "")}/api/books/${encodeURIComponent(bookId as string)}/file?token=${encodeURIComponent(token)}`;
-          })()
-        : getBookViewUrl(book.fileUrl);
+          })();
 
       res.json({
         success: true,

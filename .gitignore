@@ -16,6 +16,8 @@ tsconfig.tsbuildinfo
 
 # Environment & secrets
 .env
+.env.*
+!.env.example
 .env.*.local
 serviceAccountKey.json
 .firebase/
@@ -38,6 +40,6 @@ Thumbs.db
 .eslintcache
 
 # Optional lockfiles (uncomment if you want to ignore)
-package-lock.json
+release/
 # yarn.lock
 # pnpm-lock.yaml

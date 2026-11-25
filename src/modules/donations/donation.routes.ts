@@ -4,13 +4,9 @@ import { randomUUID } from "node:crypto";
 import { authMiddleware } from "../auth/auth.middleware.js";
 import { User } from "../users/user.model.js";
 import Donation from "./donation.model.js";
+import { paymentResultUrl } from "../payments/payment-result.js";
 
 const router = Router();
-const resultUrl = (status: string) => {
-  const url = new URL(process.env.PAYMENT_RETURN_URL || "https://missionfornation.org/payment-result");
-  url.searchParams.set("status", status);
-  return url.toString();
-};
 
 router.post("/initialize", authMiddleware, async (req, res) => {
   const amount = Number(req.body?.amount);
@@ -52,6 +48,7 @@ router.post("/initialize", authMiddleware, async (req, res) => {
 });
 
 router.get("/verify/:txRef", async (req, res) => {
+  const resultUrl = (status: "success" | "pending" | "failed") => paymentResultUrl(status, "donation", req.params.txRef);
   const key = process.env.CHAPA_SECRET || process.env.CHAPA_TEST_SECRET_KEY;
   if (!key) return res.status(503).json({ message: "Payment service is not configured" });
   try {
@@ -67,7 +64,9 @@ router.get("/verify/:txRef", async (req, res) => {
         (verified?.currency && verified.currency !== donation.currency)) {
       throw new Error("Donation amount or currency mismatch");
     }
-    if (verified?.status !== "success") return res.redirect(resultUrl("pending"));
+    if (verified?.status !== "success") {
+      return res.redirect(resultUrl(verified?.status === "failed" || verified?.status === "cancelled" ? "failed" : "pending"));
+    }
     const updated = await Donation.findOneAndUpdate(
       { _id: donation._id, status: "pending" },
       { $set: { status: "completed", paidAt: new Date() } },

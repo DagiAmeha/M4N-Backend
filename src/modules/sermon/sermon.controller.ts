@@ -117,6 +117,7 @@ export class SermonController {
       }
       const catagoryId = await SermonService.getCategoryByName(
         req.body.category,
+        uploadedMediaUrl(files.cover_image[0], req),
       );
       req.body.category = catagoryId;
 

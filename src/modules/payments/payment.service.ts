@@ -6,6 +6,7 @@ import { SubscriptionPlan } from "../subscriptions/plan.model.js";
 import Subscription from "../subscriptions/subscription.model.js";
 import { SubscriptionStatus } from "../subscriptions/subscription.types.js";
 import { User } from "../users/user.model.js";
+import { PaymentPendingError } from "./payment-result.js";
 
 interface ChapaVerifyResponse {
   data?: {
@@ -57,7 +58,7 @@ export const initializeBookPayment = async (paymentData: {
       callback_url: `${process.env.BASE_URL}/api/payments/book/verify/${tx_ref}`,
 
       // User browser redirected here
-      return_url: process.env.PAYMENT_RETURN_URL || "https://missionfornation.org/payment-result",
+      return_url: `${process.env.BASE_URL}/api/payments/book/verify/${tx_ref}`,
     };
 
     // 4. Call Chapa initialize API
@@ -146,12 +147,16 @@ export const verifyBookPayment = async (tx_ref: string | string[]) => {
       return true;
     }
 
-    // If not success → mark failed
+    if (paymentStatus !== "failed" && paymentStatus !== "cancelled") {
+      throw new PaymentPendingError("Payment is awaiting confirmation");
+    }
+    // Confirmed failure
     await Purchase.updateOne({ paymentRef: tx_ref }, { status: "failed" });
 
     return false;
   } catch (error) {
     console.error("Payment Verification Error:", error);
+    if (error instanceof PaymentPendingError) throw error;
     throw new Error("Payment verification failed");
   }
 };
@@ -186,7 +191,7 @@ export const initializeSubscriptionPayment = async (paymentData: {
     last_name: paymentData.lastName,
     tx_ref,
     callback_url: `${process.env.BASE_URL}/api/payments/subscription/verify/${tx_ref}`,
-    return_url: process.env.PAYMENT_RETURN_URL || "https://missionfornation.org/payment-result",
+    return_url: `${process.env.BASE_URL}/api/payments/subscription/verify/${tx_ref}`,
   };
 
   const response = await axios.post<{ data?: { checkout_url?: string } }>(
@@ -244,6 +249,9 @@ export const verifySubscriptionPayment = async (tx_ref: string | string[]) => {
     }
 
     if (paymentStatus !== "success") {
+      if (paymentStatus !== "failed" && paymentStatus !== "cancelled") {
+        throw new PaymentPendingError("Payment is awaiting confirmation");
+      }
       await Subscription.updateOne(
         { paymentRef: tx_ref },
         { status: SubscriptionStatus.FAILED },
@@ -298,6 +306,7 @@ export const verifySubscriptionPayment = async (tx_ref: string | string[]) => {
     return true;
   } catch (error) {
     console.error("Subscription verification error:", error);
+    if (error instanceof PaymentPendingError) throw error;
     throw new Error("Subscription verification failed");
   }
 };

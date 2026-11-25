@@ -1,6 +1,7 @@
 import express from "express";
 import multer from "multer";
 import cors from "cors";
+import mongoose from "mongoose";
 import authRoutes from "./modules/auth/auth.routes.js";
 import eventRoutes from "./modules/events/event.routes.js";
 import stripJsonComments from "strip-json-comments";
@@ -13,12 +14,18 @@ import testimonyRoutes from "./modules/testimonies/testimony.routes.js";
 import donationRoutes from "./modules/donations/donation.routes.js";
 import userRoutes from "./modules/users/user.routes.js";
 import { publicUploadDir } from "./middlewares/upload.js";
+import { paymentResultHtml } from "./modules/payments/payment-result.js";
 
 const app = express();
 app.set("trust proxy", 1);
 
 // Middleware
-app.use(cors());
+app.disable("x-powered-by");
+const allowedOrigins = (process.env.CORS_ORIGINS || "").split(",").map((origin) => origin.trim()).filter(Boolean);
+app.use(cors({ origin: (origin, callback) => {
+  callback(null, !origin || allowedOrigins.includes(origin) ||
+    (process.env.NODE_ENV !== "production" && allowedOrigins.length === 0));
+} }));
 app.use("/uploads", express.static(publicUploadDir, {
   dotfiles: "deny",
   index: false,
@@ -42,6 +49,15 @@ app.use(express.json());
 // // Health check route
 app.get("/health", (req, res) => {
   res.status(200).json({ status: "ok", timestamp: new Date().toISOString() });
+});
+app.get("/ready", (_req, res) => {
+  const connected = mongoose.connection.readyState === 1;
+  res.status(connected ? 200 : 503).json({ status: connected ? "ready" : "unavailable" });
+});
+
+app.get("/payment-result", (req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.type("html").send(paymentResultHtml(req.query.status));
 });
 
 app.get("/api/live", (_req, res) => {
@@ -93,9 +109,11 @@ app.use(
       return res.status(400).json({ success: false, message: err.message });
     }
     console.error("GLOBAL ERROR:", err);
-    res.status(500).json({
-      message: err.message,
-      stack: err.stack,
+    const status = Number(err.status) || 500;
+    res.status(status >= 400 && status < 600 ? status : 500).json({
+      success: false,
+      message: process.env.NODE_ENV === "production" ? "Unable to complete the request" : err.message,
+      ...(process.env.NODE_ENV !== "production" ? { stack: err.stack } : {}),
     });
   },
 );

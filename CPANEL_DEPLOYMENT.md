@@ -1,0 +1,99 @@
+# Deploy the church backend to Yegara cPanel
+
+This package contains the compiled backend. Install its dependencies on the Linux server; do not upload Windows node_modules. The backend stores new media on the cPanel server and PDFs privately. MongoDB stores records and file references.
+
+## 1. Confirm the hosting supports Node.js
+
+Look for **Setup Node.js App**, **Application Manager**, or **Web Apps** in cPanel. The domain purchase alone does not establish Node.js support. Ask Yegara to enable Node.js if no such feature exists. Use Node.js **22 or 24**. The project requires at least Node 22.
+
+These steps use CloudLinux's Setup Node.js App. If your account only has Application Manager, register the same root/domain and ask Yegara to set PassengerStartupFile to `app.cjs`. If it has Web Apps with a startup command instead, use `npm start`.
+
+## 2. Choose the API domain
+
+Use a dedicated subdomain, such as `app.mfni.church`, if it is already the API domain configured in Flutter. If that domain hosts your website, choose a separate API subdomain instead and update Flutter's API_BASE_URL. Do not replace an existing website unintentionally.
+
+Create/confirm the subdomain in cPanel Domains and enable its SSL certificate using SSL/TLS Status / AutoSSL. DNS must point to this hosting account. The Node application must be mounted at `/` on its API subdomain so `/api`, `/uploads`, `/payment-result`, `/health`, and `/ready` reach the same app.
+
+## 3. Upload and extract
+
+Create `/home/YOUR_CPANEL_USERNAME/church-backend` outside `public_html`. Upload `cpanel-backend.zip` in File Manager and extract there. `app.cjs`, `package.json`, `package-lock.json`, and `dist/` must sit directly inside `church-backend`, not inside an extra nested folder. Enable Show Hidden Files to see `.env.example`.
+
+Do not upload `.git`, local `.env`, Windows node_modules, or your entire Desktop directory. The archive excludes these.
+
+## 4. Register the Node application
+
+In Setup Node.js App → Create Application:
+
+| Field | Value |
+| --- | --- |
+| Node.js version | 22.x or 24.x |
+| Application mode | Production |
+| Application root | `church-backend` |
+| Application URL | Your API subdomain, path `/` |
+| Application startup file | `app.cjs` |
+
+Save. The CommonJS wrapper loads the compiled ES module server. No PM2 or separate background `npm start` process is needed when Passenger manages the app.
+
+## 5. Configure environment and Firebase
+
+Copy `.env.example` to `.env` inside `church-backend`, then replace every placeholder. Keep the file private (permissions 600 if supported).
+
+- `BASE_URL`: exact HTTPS API origin, no `/api` and no trailing slash.
+- `PAYMENT_RETURN_URL`: the domain hosting the rebuilt Flutter site, for example `https://YOUR_WEB_DOMAIN/#/payment-result`. To use the backend's standalone result screen, use `https://YOUR_API_DOMAIN/payment-result` instead; its account button expects the Flutter website on the same origin.
+- `CORS_ORIGINS`: exact website and dashboard origins, separated by commas, without trailing slashes. Include both www and non-www origins only if both are used. Native mobile requests need no origin entry.
+- `MONGODB_URI`: actual MongoDB database URI, including the database name. URL-encode special characters in its username/password. A cPanel MySQL database cannot replace MongoDB.
+- `JWT_SECRET`: generate a new random secret locally using `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`. Paste its output here. Keep the same secret across restarts; rotating it invalidates dashboard JWTs and book links. Any dashboard service that signs backend JWTs must use the same secret.
+- `CHAPA_SECRET`: a valid Chapa secret; use a test key first. Live status is optional.
+- `UPLOAD_DIR`: `/home/YOUR_CPANEL_USERNAME/church-data/uploads`. Create `church-data` outside `public_html`; the app creates its upload folders. The Node process must own or be able to write there. Never use permissions 777.
+- `UPLOAD_PUBLIC_URL`: `https://YOUR_API_DOMAIN/uploads`. This is an Express route, not a directory you must create in public_html.
+
+In Firebase Console → Project Settings → Service accounts, generate/download the Admin SDK key for the same Firebase project as Flutter. Upload it as `serviceAccountKey.json` beside `app.cjs` (permissions 600 if supported). Leave `FIREBASE_SERVICE_ACCOUNT_JSON` empty when using this file. Alternatively set that variable to the complete JSON on one line, preserving escaped `\n` in its private key.
+
+cPanel's environment-variable UI can also set these values. Values set there take precedence over `.env`, so avoid contradictory duplicates. Do not manually set PORT unless Yegara instructs you to.
+
+## 6. Allow database access and install dependencies
+
+If using MongoDB Atlas, add this server's outbound IP to Atlas Network Access and give its database user access to the chosen database. Ask Yegara for the outbound IP and confirm outbound MongoDB/DNS, Firebase HTTPS, and Chapa HTTPS are permitted.
+
+Copy the environment activation command shown by Setup Node.js App into cPanel Terminal, then:
+
+```sh
+cd /home/YOUR_CPANEL_USERNAME/church-backend
+npm ci --omit=dev
+npm run check:production
+```
+
+Do not type a guessed activation path. If no Terminal is available, use Run NPM Install in the application manager and ask Yegara to run the production check. The ZIP already includes `dist/`, so no server TypeScript build is required. The check validates settings, credential loading, and upload directory permissions without printing secrets; it does not make a payment or connect to MongoDB.
+
+## 7. Start and verify
+
+Click Restart in Setup Node.js App. Application Manager users can create/touch `tmp/restart.txt` under the application root to trigger Passenger restart. Read Passenger/application logs if startup fails; the app stops with an explicit configuration error if required settings are missing.
+
+Open these URLs on your API domain:
+
+1. `/health` → status `ok`.
+2. `/ready` → status `ready` (database connected).
+3. `/api/live` → offline by default, with a data object.
+4. `/payment-result?status=pending` → the standalone branded result screen. Opening it manually only previews the UI and never changes access.
+
+If SSL/HTTPS returns a directory listing, a static 404, or another site, the subdomain is not mapped to the Node application correctly. Do not add random Apache rules over the block generated by the Node manager; ask Yegara to correct the application mapping.
+
+## 8. Connect dashboard, mobile, and checkout
+
+Set the dashboard API base to `https://YOUR_API_DOMAIN/api`. Rebuild Flutter web/mobile using `--dart-define=API_BASE_URL=https://YOUR_API_DOMAIN/api`. Deploy the new Flutter web build so its `/#/payment-result` route exists. For embedded donation checkout on a custom return origin, also build with `--dart-define=PAYMENT_RETURN_URL=https://YOUR_WEB_DOMAIN/#/payment-result`.
+
+Register a normal user, verify the email, sign in, and check profile loading. Promote a trusted existing account in MongoDB by setting both `role: "admin"` and `is_admin: true`; public registration cannot assign admin or premium privileges.
+
+Test creating/editing a category, teaching with cover/audio, event cover, testimony images, and book cover/PDF. Open returned image/audio URLs from a phone; test seeking within audio. Verify PDF access is refused before purchase. Create an active subscription plan with a valid price/currency/duration. Run test Chapa book, subscription, and donation checkouts, including pending/failed results and returning twice. Confirm access/history updates using the correct account before switching to a live secret.
+
+## 9. Upload limits, backups, and existing files
+
+Each uploaded file is limited to 100 MB. Ask Yegara to allow at least that request size (plus multipart overhead) and enough request time for audio uploads; Apache/LiteSpeed/ModSecurity can enforce smaller limits. Native uploads are multipart, not PHP uploads, so changing PHP settings alone may not help.
+
+Back up both MongoDB and `church-data/uploads`. Keep the data directory when replacing application code. Existing external image/audio URLs in MongoDB remain external until you upload replacement files in the dashboard. Private books that used the removed provider must be uploaded again; the API returns a clear message instead of attempting old signed downloads. Existing manually uploaded cPanel files still need their URL associated with the content record.
+
+Passenger can suspend an idle app, so its in-process midnight job is not guaranteed to run on shared hosting. Paid-content access also checks subscription expiry dates during requests. Use a host-managed scheduled job if you require exact midnight housekeeping.
+
+For later updates, rebuild locally with `npm ci`, `npm test -- --runInBand`, and `npm run build`, upload the new `dist` and dependency manifests, run `npm ci --omit=dev` if dependencies changed, then restart. Preserve `.env`, `serviceAccountKey.json`, and uploads.
+
+References: [cPanel Node deployment](https://docs.cpanel.net/knowledge-base/web-services/how-to-install-a-node.js-application/), [CloudLinux Node Selector and ES module wrapper](https://docs.cloudlinux.com/cloudlinuxos/cloudlinux_os_components/#node-js-selector).

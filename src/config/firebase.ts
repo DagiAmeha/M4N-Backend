@@ -1,5 +1,6 @@
-import admin from "firebase-admin";
-import type { ServiceAccount } from "firebase-admin";
+import { initializeApp, cert } from "firebase-admin/app";
+import type { ServiceAccount } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
 import path from "path";
 import { fileURLToPath } from "url";
 import { readFileSync, existsSync } from "fs";
@@ -39,11 +40,12 @@ if (serviceAccountJson) {
 }
 
 if (serviceAccount) {
-  admin.initializeApp({
-    credential: admin.credential.cert(serviceAccount),
+  initializeApp({
+    credential: cert(serviceAccount),
   });
 } else {
-  admin.initializeApp();
+  initializeApp();
 }
 
-export default admin;
+// Preserve the local authentication interface while using modular SDK imports.
+export default { auth: getAuth };

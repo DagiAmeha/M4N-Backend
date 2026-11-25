@@ -3,6 +3,7 @@ import { AuthService } from "./auth.service.js";
 import { UserService } from "../users/user.service.js";
 import { RegisterInput, UpdateProfileInput } from "../users/user.types.js";
 import { uploadedMediaUrl } from "../../middlewares/upload.js";
+import admin from "../../config/firebase.js";
 
 export class AuthController {
   /**
@@ -10,7 +11,26 @@ export class AuthController {
    */
   static async register(req: Request, res: Response): Promise<void> {
     try {
-      const input: RegisterInput = req.body;
+      const token = req.headers.authorization?.startsWith("Bearer ")
+        ? req.headers.authorization.slice(7) : undefined;
+      if (!token) {
+        res.status(401).json({ success: false, message: "Firebase authentication is required" });
+        return;
+      }
+      let identity;
+      try { identity = await admin.auth().verifyIdToken(token); }
+      catch {
+        res.status(401).json({ success: false, message: "Invalid Firebase token" });
+        return;
+      }
+      const input: RegisterInput = {
+        firebaseUid: identity.uid,
+        email: identity.email || "",
+        username: req.body?.username,
+        password: req.body?.password,
+        phone_number: req.body?.phone_number,
+        role: "user",
+      };
 
       // Basic validation
       if (
@@ -38,7 +58,7 @@ export class AuthController {
       res.status(201).json({
         success: true,
         message: "User registered successfully",
-        data: result,
+        data: UserService.toResponse(result),
       });
     } catch (error) {
       const message =

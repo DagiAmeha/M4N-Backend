@@ -93,7 +93,7 @@ export class SermonService {
     return category;
   }
 
-  static async getCategoryByName(name: string) {
+  static async getCategoryByName(name: string, imageUrl: string) {
     let category = await CategoryModel.findOne({
       name: { $regex: `^${name}$`, $options: "i" },
     });
@@ -101,8 +101,7 @@ export class SermonService {
     if (!category) {
       category = await CategoryModel.create({
         name,
-        imageUrl:
-          "https://res.cloudinary.com/dagim/image/upload/v1700000000/sermons/default_category.png",
+        imageUrl,
         description: `Collection of sermons related to ${name}`,
       });
     }

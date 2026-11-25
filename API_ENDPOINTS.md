@@ -196,7 +196,7 @@ Book details (excludes `fileUrl`).
 
 Checks if user purchased the book, then returns a signed read URL.
 Returns `403` if not purchased.
-Newly uploaded PDFs are stored under `UPLOAD_DIR/private` and the signed URL expires after one hour. Older Cloudinary books retain their existing signed URLs.
+PDFs are stored under `UPLOAD_DIR/private` and the signed URL expires after one hour. Books with a legacy external file URL must be uploaded again by an administrator; the read endpoint returns `409` until migrated.
 
 ### `POST /api/books/:bookId/buy` (Protected)
 
@@ -469,10 +469,20 @@ curl -X POST https://church-backend-s1rb.onrender.com/api/testimonies \
 - Set `UPLOAD_PUBLIC_URL` to the exact public prefix for media, for example `https://app.mfni.church/uploads`. The backend serves this prefix itself through `GET /uploads/...`; configure the cPanel proxy to forward that path to the Node app as well as `/api`. If `UPLOAD_PUBLIC_URL` is absent, the backend uses `BASE_URL/uploads`.
 - Ensure `BASE_URL` is the public HTTPS origin of this backend, without `/api`; it is used for signed book links and payment callbacks. Example: `https://app.mfni.church`.
 - New uploads are limited to 100 MB each. The cPanel web server or proxy may have a smaller body-size limit and must permit the intended audio size. Allowed files: JPEG/PNG/WebP/GIF/AVIF images, MP3/M4A/AAC/WAV/OGG/WebM audio, and PDF books.
-- Existing Cloudinary URLs remain usable; this change does not copy existing Cloudinary files or files manually placed in cPanel. Back up `UPLOAD_DIR` together with MongoDB.
+- The old external upload provider has been removed. Existing external image/audio URLs remain in MongoDB until replaced with local uploads. Legacy private book PDFs must be uploaded again. Files manually placed in cPanel still need their URL linked to a content record. Back up `UPLOAD_DIR` together with MongoDB.
 - Test a multipart teaching upload after deployment and open its returned `cover_image` and `audio_file` HTTPS URLs from a device. Restart the Node app after changing environment variables.
 
 ## Quick Error Reference
+
+## Payment return page
+
+After checkout, book, subscription, and donation browsers return to the backend verification endpoint. The backend verifies the transaction with Chapa before redirecting to `PAYMENT_RETURN_URL` with `status=success|failed|pending`, `type=book|subscription|donation`, and `reference`.
+
+For the Flutter website, set `PAYMENT_RETURN_URL=https://YOUR_WEB_APP_DOMAIN/#/payment-result`. This route uses the current app theme and links to the library, membership, or payment history. It refreshes subscription access from the API; URL parameters never grant access.
+
+If `PAYMENT_RETURN_URL` is omitted, the backend serves a standalone result page at `BASE_URL/payment-result`. If using the standalone page, host the Flutter site at the same origin for its account button (`/#/profile`), or use the Flutter return URL above. An existing value pointing to another domain must be updated to the site that hosts this implementation.
+
+For embedded donation checkout using a custom return domain, build Flutter with `--dart-define=PAYMENT_RETURN_URL=https://YOUR_WEB_APP_DOMAIN/payment-result` so that only that origin and the API origin can finish checkout. Pending payments should be checked in the account before retrying.
 
 - `400`: validation or malformed input
 - `401`: missing/invalid auth token

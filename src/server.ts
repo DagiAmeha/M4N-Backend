@@ -1,11 +1,14 @@
 import "dotenv/config";
-import app from "./app.js";
-import { connectDB } from "./config/db.js";
 import { ENV } from "./config/env.js";
-import { startSubscriptionExpiryJob } from "./jobs/subscription-expiry.job.js";
+import { validateProductionEnvironment, prepareUploadDirectories } from "./config/production.js";
 
 const startServer = async () => {
   try {
+    if (process.env.NODE_ENV === "production") validateProductionEnvironment();
+    await prepareUploadDirectories();
+    const { default: app } = await import("./app.js");
+    const { connectDB } = await import("./config/db.js");
+    const { startSubscriptionExpiryJob } = await import("./jobs/subscription-expiry.job.js");
     // Connect to MongoDB
     await connectDB();
 
