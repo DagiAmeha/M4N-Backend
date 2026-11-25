@@ -37,6 +37,7 @@ const userSchema = new Schema<IUserDocument>(
       default: false,
     },
     premium_until: Date,
+    fcm_tokens: { type: [String], default: [], select: false },
     is_admin: {
       type: Boolean,
       default: false,

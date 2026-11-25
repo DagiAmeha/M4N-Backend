@@ -42,9 +42,9 @@ export const getUserActiveSubscription = async (userId: string | undefined) => {
   }
   return Subscription.findOne({
     userId,
-    status: SubscriptionStatus.ACTIVE,
+    status: { $in: [SubscriptionStatus.ACTIVE, SubscriptionStatus.CANCELLED] },
     endDate: { $gt: new Date() },
-  }).populate("plan");
+  }).sort({ endDate: -1 }).populate("plan");
 };
 
 /* ======================================================
@@ -55,7 +55,7 @@ export const hasActiveSubscription = async (
 ): Promise<boolean> => {
   const sub = await Subscription.findOne({
     userId,
-    status: SubscriptionStatus.ACTIVE,
+    status: { $in: [SubscriptionStatus.ACTIVE, SubscriptionStatus.CANCELLED] },
     endDate: { $gt: new Date() },
   });
 

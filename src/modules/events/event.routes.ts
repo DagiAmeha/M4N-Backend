@@ -7,6 +7,9 @@ const router = Router();
 // GET /api/events => List all events
 router.get("/", EventController.getAllEvents);
 
+// GET /api/events/my-events => Registrations for the signed-in user
+router.get("/my-events", authMiddleware, EventController.getMyEvents);
+
 // GET /api/events/:id => Specific Event with ID
 router.get("/:id", EventController.getEventById);
 

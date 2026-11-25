@@ -66,7 +66,7 @@ export const initializeBookPayment = async (paymentData: {
       payload,
       {
         headers: {
-          Authorization: `Bearer ${process.env.CHAPA_TEST_SECRET_KEY}`,
+          Authorization: `Bearer ${process.env.CHAPA_SECRET || process.env.CHAPA_TEST_SECRET_KEY}`,
         },
       },
     );
@@ -121,7 +121,7 @@ export const verifyBookPayment = async (tx_ref: string | string[]) => {
       `https://api.chapa.co/v1/transaction/verify/${tx_ref}`,
       {
         headers: {
-          Authorization: `Bearer ${process.env.CHAPA_TEST_SECRET_KEY}`,
+          Authorization: `Bearer ${process.env.CHAPA_SECRET || process.env.CHAPA_TEST_SECRET_KEY}`,
         },
       },
     );
@@ -195,6 +195,11 @@ export const initializeSubscriptionPayment = async (paymentData: {
     { headers: { Authorization: `Bearer ${chapaKey}` } },
   );
 
+  const checkoutUrl = response.data?.data?.checkout_url;
+  if (!checkoutUrl) {
+    throw new Error("Chapa did not return a checkout URL");
+  }
+
   await Subscription.create({
     userId: paymentData.userId,
     plan: plan._id,
@@ -203,7 +208,7 @@ export const initializeSubscriptionPayment = async (paymentData: {
     status: SubscriptionStatus.PENDING,
   });
 
-  return response.data?.data?.checkout_url;
+  return checkoutUrl;
 };
 
 export const verifySubscriptionPayment = async (tx_ref: string | string[]) => {
@@ -249,7 +254,9 @@ export const verifySubscriptionPayment = async (tx_ref: string | string[]) => {
     // ===== ACTIVATE OR EXTEND SUBSCRIPTION =====
 
     const now = new Date();
-    const durationMs = 30 * 24 * 60 * 60 * 1000;
+    const plan = await SubscriptionPlan.findById(subscription.plan);
+    if (!plan) throw new Error("Subscription plan not found");
+    const durationMs = plan.durationDays * 24 * 60 * 60 * 1000;
 
     const existingActive = await Subscription.findOne({
       userId: subscription.userId,
@@ -279,9 +286,14 @@ export const verifySubscriptionPayment = async (tx_ref: string | string[]) => {
       );
     }
 
+    const activeSubscription = await Subscription.findOne({
+      userId: subscription.userId,
+      status: SubscriptionStatus.ACTIVE,
+      endDate: { $gt: now },
+    }).sort({ endDate: -1 });
     await User.updateOne(
       { firebaseUid: userId },
-      { premium_until: new Date(now.getTime() + durationMs), is_premium: true },
+      { premium_until: activeSubscription?.endDate, is_premium: true },
     );
     return true;
   } catch (error) {

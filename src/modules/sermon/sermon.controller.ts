@@ -1,6 +1,16 @@
 import { Request, Response } from "express";
 import { SermonService } from "./sermon.service.js";
 
+const audioUrlFromBody = (value: unknown): string | undefined => {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value !== "string") throw new Error("audio_file must be a URL");
+  const url = new URL(value);
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    throw new Error("audio_file must be an HTTP URL");
+  }
+  return url.toString();
+};
+
 export class SermonController {
   /**
    * GET /categories
@@ -112,7 +122,9 @@ export class SermonController {
       const sermonData = {
         ...req.body,
         cover_image: files.cover_image[0].path,
-        audio_file: files.audio_file ? files.audio_file[0].path : undefined,
+        audio_file: files.audio_file
+          ? files.audio_file[0].path
+          : audioUrlFromBody(req.body.audio_file),
       };
 
       const sermon = await SermonService.create(sermonData);
@@ -153,6 +165,15 @@ export class SermonController {
     }
   }
 
+  static async getAllSermons(req: Request, res: Response) {
+    try {
+      const sermons = await SermonService.getAllSermons(req.userId);
+      res.json({ success: true, data: sermons });
+    } catch (error) {
+      res.status(500).json({ success: false, message: "Failed to fetch sermons" });
+    }
+  }
+
   /**
    * GET /sermons/:id
    */
@@ -182,7 +203,11 @@ export class SermonController {
       };
       const filePaths: any = {};
       if (files?.cover_image) filePaths.cover_image = files.cover_image[0].path;
-      if (files?.audio_file) filePaths.audio_file = files.audio_file[0].path;
+      if (files?.audio_file) {
+        filePaths.audio_file = files.audio_file[0].path;
+      } else {
+        filePaths.audio_file = audioUrlFromBody(req.body.audio_file);
+      }
       const updated = await SermonService.updateSermon(
         slug,
         req.body,

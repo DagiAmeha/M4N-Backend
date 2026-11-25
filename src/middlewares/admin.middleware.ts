@@ -20,7 +20,7 @@ export const adminOnly = async (
   // Firebase auth path: look up by Firebase UID
   const user = await UserService.findByFirebaseId(req.userId);
 
-  if (!user || user.role !== "admin") {
+  if (!user || (user.role !== "admin" && !user.is_admin)) {
     res.status(403).json({
       success: false,
       message: "Admins only",

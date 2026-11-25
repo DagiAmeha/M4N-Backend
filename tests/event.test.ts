@@ -66,9 +66,31 @@ jest.unstable_mockModule('../src/modules/events/event.model.js', () => {
 // DYNAMIC IMPORTS
 // ------------------------------------------------------------------
 const { Event } = await import('../src/modules/events/event.model.js');
+const { EventRegistration } = await import('../src/modules/events/event.registration.model.js');
 // Note: We don't strictly need to dynamic import types, but it keeps things consistent
 const { CreateEventInput } = await import('../src/modules/events/event.types.js');
 const { EventController } = await import('../src/modules/events/event.controller.js');
+
+describe('GET /api/events/my-events', () => {
+    it('returns only the authenticated user registrations', async () => {
+        const registrations = [{ event_id: 'event-1', user_id: 'firebase-uid' }];
+        const sort = jest.fn(async () => registrations);
+        const find = jest.spyOn(EventRegistration, 'find').mockReturnValue({ sort } as any);
+        const req: any = { userId: 'firebase-uid' };
+        const res: any = {
+            status: jest.fn().mockReturnThis(),
+            json: jest.fn().mockReturnThis(),
+        };
+
+        await EventController.getMyEvents(req, res);
+
+        expect(find).toHaveBeenCalledWith({ user_id: 'firebase-uid' });
+        expect(sort).toHaveBeenCalledWith({ createdAt: -1 });
+        expect(res.status).toHaveBeenCalledWith(200);
+        expect(res.json).toHaveBeenCalledWith({ success: true, data: registrations });
+        find.mockRestore();
+    });
+});
 
 afterEach(() => {
   (Event as any).__clear?.();

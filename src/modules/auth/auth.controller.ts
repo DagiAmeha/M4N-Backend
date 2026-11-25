@@ -116,6 +116,7 @@ export class AuthController {
       if (updateData.username) allowedFields.username = updateData.username;
       if (updateData.profile_image)
         allowedFields.profile_image = updateData.profile_image;
+      if (req.file) allowedFields.profile_image = req.file.path;
       if (updateData.phone_number)
         allowedFields.phone_number = updateData.phone_number;
 

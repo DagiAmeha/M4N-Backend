@@ -4,6 +4,15 @@ import { CreateEventInput, UpdateEventInput } from "./event.types.js";
 import { EventValidator } from "./event.validation.js";
 
 export class EventController {
+    static async getMyEvents(req: Request, res: Response): Promise<void> {
+        try {
+            const registrations = await EventService.getMyEvents(req.userId!);
+            res.status(200).json({ success: true, data: registrations });
+        } catch (error) {
+            res.status(500).json({ success: false, message: "Failed to fetch registrations" });
+        }
+    }
+
     /**
      * GET /api/events
      * Supports query params: ?page=1&limit=10&upcoming=true

@@ -44,6 +44,7 @@ router.delete(
  * DELETE /sermons/:slug - delete a sermon (admin only)
  */
 router.get("/", authMiddleware, SermonController.getAllSermonsInCatagory);
+router.get("/all", authMiddleware, SermonController.getAllSermons);
 router.get("/:slug", authMiddleware, SermonController.getOneSermon);
 router.post(
   "/create",

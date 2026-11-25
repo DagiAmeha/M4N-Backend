@@ -8,6 +8,7 @@ export interface IUser {
   role: "user" | "admin";
   is_premium: boolean;
   premium_until?: Date;
+  fcm_tokens?: string[];
   is_admin: boolean;
   profile_image?: string;
   phone_number: string;

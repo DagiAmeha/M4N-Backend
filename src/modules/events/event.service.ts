@@ -7,6 +7,10 @@ import {
 } from "./event.types.js";
 
 export class EventService {
+    static async getMyEvents(userId: string) {
+        return EventRegistration.find({ user_id: userId }).sort({ createdAt: -1 });
+    }
+
     /**
      * Create a new event
      */

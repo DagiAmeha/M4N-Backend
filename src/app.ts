@@ -9,6 +9,8 @@ import paymentRoutes from "./modules/payments/payment.routes.js";
 import purchaseRoutes from "./modules/purchases/purchase.route.js";
 import subscriptionRoutes from "./modules/subscriptions/subscription.routes.js";
 import testimonyRoutes from "./modules/testimonies/testimony.routes.js";
+import donationRoutes from "./modules/donations/donation.routes.js";
+import userRoutes from "./modules/users/user.routes.js";
 
 const app = express();
 
@@ -34,6 +36,17 @@ app.get("/health", (req, res) => {
   res.status(200).json({ status: "ok", timestamp: new Date().toISOString() });
 });
 
+app.get("/api/live", (_req, res) => {
+  const youtubeVideoId = process.env.LIVE_YOUTUBE_VIDEO_ID || "";
+  res.json({
+    success: true,
+    data: {
+      isLiveNow: process.env.LIVE_IS_NOW === "true" && youtubeVideoId.length > 0,
+      youtubeVideoId,
+    },
+  });
+});
+
 // API Routes
 app.use("/api/auth", authRoutes);
 app.use("/api/sermons", sermonRoutes);
@@ -43,6 +56,8 @@ app.use("/api/purchase", purchaseRoutes);
 app.use("/api/subscription", subscriptionRoutes);
 app.use("/api/events", eventRoutes);
 app.use("/api/testimonies", testimonyRoutes);
+app.use("/api/donations", donationRoutes);
+app.use("/api/users", userRoutes);
 
 
 // 404 handler

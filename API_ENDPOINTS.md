@@ -5,6 +5,7 @@ This document describes all currently mounted HTTP endpoints in this repository 
 ## Base Notes
 
 - Base API prefix: `/api`
+- The Flutter app defaults to `https://app.mfni.church/api`; the examples below use the Render host. Build the app with `API_BASE_URL` set to the host where this backend version is actually deployed.
 - Health endpoint: `GET /health`
 - Auth scheme for protected endpoints: `Authorization: Bearer <firebase_id_token>`
 - Default response style is JSON with `success`, `message`, and/or `data`
@@ -25,7 +26,7 @@ Basic service health check.
 Example:
 
 ```bash
-curl -X GET http://https://church-backend-s1rb.onrender.com/health
+curl -X GET https://church-backend-s1rb.onrender.com/health
 ```
 
 ---
@@ -42,19 +43,21 @@ Body (JSON):
 - `email` (string, required)
 - `password` (string, required)
 - `phone_number` (string, required)
+- `firebaseUid` (string, required; created by Firebase sign-up)
 - `profile_image` (string, optional)
 - `role` can be sent by type, but should not be used by clients.
 
 Example:
 
 ```bash
-curl -X POST http://https://church-backend-s1rb.onrender.com/api/auth/register \
+curl -X POST https://church-backend-s1rb.onrender.com/api/auth/register \
   -H "Content-Type: application/json" \
   -d '{
     "username": "john",
     "email": "john@example.com",
     "password": "secret123",
-    "phone_number": "+251900000000"
+    "phone_number": "+251900000000",
+    "firebaseUid": "<firebase_uid>"
   }'
 ```
 
@@ -69,7 +72,7 @@ Body (JSON):
 Example:
 
 ```bash
-curl -X POST http://https://church-backend-s1rb.onrender.com/api/auth/session \
+curl -X POST https://church-backend-s1rb.onrender.com/api/auth/session \
   -H "Content-Type: application/json" \
   -d '{ "idToken": "<firebase_id_token>" }'
 ```
@@ -86,6 +89,8 @@ Update only allowed fields:
 - `profile_image` (optional)
 - `phone_number` (optional)
 
+Send JSON for text fields, or `multipart/form-data` with a `profile_image` file.
+
 ### `GET /api/auth/stats` (Protected)
 
 Returns:
@@ -97,7 +102,7 @@ Returns:
 Example protected call:
 
 ```bash
-curl -X GET http://https://church-backend-s1rb.onrender.com/api/auth/profile \
+curl -X GET https://church-backend-s1rb.onrender.com/api/auth/profile \
   -H "Authorization: Bearer <firebase_id_token>"
 ```
 
@@ -137,10 +142,14 @@ Required query:
 
 - `categoryId`
 
+### `GET /api/sermons/all` (Protected)
+
+Lists teachings across categories. Premium audio URLs are omitted unless the user has an active subscription.
+
 ### `GET /api/sermons/:slug` (Protected)
 
 Fetch sermon by slug (or ObjectId fallback).
-Premium sermons require active premium user.
+Premium audio URLs are omitted unless the user has an active subscription.
 
 ### `POST /api/sermons/create` (Protected + Admin)
 
@@ -152,14 +161,16 @@ Premium sermons require active premium user.
 - `category` (required, category name; service resolves/creates category)
 - `is_premium` (required boolean-like field)
 - `cover_image` file (required)
-- `audio_file` file (optional)
+- `audio_file` file or absolute HTTP(S) URL (optional)
 
 ### `PUT /api/sermons/update/:slug` (Protected + Admin)
 
 `multipart/form-data`
 
 - Any sermon fields to update
-- Optional files: `cover_image`, `audio_file`
+- Optional files: `cover_image`, `audio_file`; an absolute HTTP(S) `audio_file` URL can also be submitted as a form field.
+
+Uploading a file directly to hosting does not link it to a teaching. The teaching's `audio_file` database field must contain the public URL, either through this update endpoint or an admin data correction.
 
 ### `DELETE /api/sermons/delete/:slug` (Protected + Admin)
 
@@ -186,6 +197,10 @@ Book details (excludes `fileUrl`).
 Checks if user purchased the book, then returns a signed read URL.
 Returns `403` if not purchased.
 
+### `POST /api/books/:bookId/buy` (Protected)
+
+Starts Chapa checkout for a book and returns `{ checkoutUrl: "..." }`.
+
 ### Admin
 
 ### `POST /api/books/create` (Protected + Admin)
@@ -209,7 +224,7 @@ Delete a book.
 Example create:
 
 ```bash
-curl -X POST http://https://church-backend-s1rb.onrender.com/api/books/create \
+curl -X POST https://church-backend-s1rb.onrender.com/api/books/create \
   -H "Authorization: Bearer <firebase_id_token>" \
   -F "title=Sample Book" \
   -F "author=Author Name" \
@@ -224,42 +239,50 @@ curl -X POST http://https://church-backend-s1rb.onrender.com/api/books/create \
 
 ## 5) Payments (`/api/payments`)
 
-### `POST /api/payments/initialize`
+### `POST /api/payments/initialize` (Protected)
 
 Creates Chapa checkout and stores pending purchase.
 
-Body (JSON):
-
-- `email` (required)
-- `firstName` (required)
-- `lastName` (required)
-- `userId` (required)
-- `bookId` (required)
+Body (JSON): `bookId` (required). The server uses the signed-in user's account details.
 
 Response:
 
 - `{ checkoutUrl: "..." }`
 
-### `GET /api/payments/verify/:tx_ref`
+### `GET /api/payments/book/verify/:tx_ref`
 
-Verifies payment and redirects browser:
-
-- success: redirects to Google search `payment success`
-- failure: redirects to Google search `payment failed`
+Verifies a book payment and redirects to the configured payment result page.
 
 Example initialize:
 
 ```bash
-curl -X POST http://https://church-backend-s1rb.onrender.com/api/payments/initialize \
+curl -X POST https://church-backend-s1rb.onrender.com/api/payments/initialize \
   -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <firebase_id_token>" \
   -d '{
-    "email": "john@example.com",
-    "firstName": "John",
-    "lastName": "Doe",
-    "userId": "firebase-uid",
     "bookId": "<book_mongo_id>"
   }'
 ```
+
+---
+
+### `GET /api/payments/history` (Protected)
+
+Returns `{ data: { purchases: [...], donations: [...] } }` for the signed-in user.
+
+---
+
+## Subscription (`/api/subscription`)
+
+All subscription routes require a Firebase ID token.
+
+- `GET /api/subscription/plans`: active plans in `data`, including `_id`, `price`, `currency`, and `durationDays`.
+- `POST /api/subscription/:planId/initiate`: creates Chapa checkout for the signed-in user's account; returns `{ checkoutUrl: "..." }`. The server determines the customer and plan price.
+- `GET /api/subscription/my-subscription`: active subscription in `data`, or `null`.
+- `DELETE /api/subscription/current/cancel`: cancels renewal; access lasts until `endDate`.
+- `GET /api/payments/subscription/verify/:tx_ref`: verifies a pending Chapa payment and redirects to the configured payment result page.
+
+Checkout needs a valid Chapa secret and a publicly reachable `BASE_URL` for callbacks. Paid access is determined from the active subscription record and its `endDate`.
 
 ---
 
@@ -274,7 +297,7 @@ Returns authenticated user library (completed purchases with populated book info
 Example:
 
 ```bash
-curl -X GET http://https://church-backend-s1rb.onrender.com/api/purchase/library \
+curl -X GET https://church-backend-s1rb.onrender.com/api/purchase/library \
   -H "Authorization: Bearer <firebase_id_token>"
 ```
 
@@ -297,6 +320,10 @@ Returns paginated events and `pagination` object.
 ### `GET /api/events/:id`
 
 Get single event by MongoDB id.
+
+### `GET /api/events/my-events` (Protected)
+
+Returns registrations for the signed-in user in `data`. Each entry contains `event_id`, `user_id`, and timestamps.
 
 ### Admin
 
@@ -336,7 +363,7 @@ Can return `409` if not registered.
 Example:
 
 ```bash
-curl -X POST http://https://church-backend-s1rb.onrender.com/api/events/<event_id>/register \
+curl -X POST https://church-backend-s1rb.onrender.com/api/events/<event_id>/register \
   -H "Authorization: Bearer <firebase_id_token>"
 ```
 
@@ -405,7 +432,7 @@ Delete testimony.
 Example create:
 
 ```bash
-curl -X POST http://https://church-backend-s1rb.onrender.com/api/testimonies \
+curl -X POST https://church-backend-s1rb.onrender.com/api/testimonies \
   -H "Authorization: Bearer <firebase_id_token>" \
   -H "Content-Type: application/json" \
   -d '{
@@ -416,6 +443,21 @@ curl -X POST http://https://church-backend-s1rb.onrender.com/api/testimonies \
 ```
 
 ---
+
+## Live status
+
+- `GET /api/live` returns `{ data: { isLiveNow, youtubeVideoId } }` for the mobile home screen.
+- Set `LIVE_YOUTUBE_VIDEO_ID` and `LIVE_IS_NOW=true` in the backend environment to mark a stream live. With no configured video, the endpoint reports offline.
+
+## Donations
+
+- `POST /api/donations/initialize` (Protected) accepts `{ amount, message? }` and returns `{ checkoutUrl }`. The server uses the authenticated user's email and creates a pending donation.
+- `GET /api/donations/verify/:txRef` checks the payment with Chapa, verifies amount and currency, marks the donation complete once, and redirects to `PAYMENT_RETURN_URL` with a status query parameter.
+- `CHAPA_SECRET` (or `CHAPA_TEST_SECRET_KEY`) and a public `BASE_URL` are required in the deployed backend environment. `BASE_URL` is the origin without `/api`.
+
+## Device token sync
+
+- `POST /api/users/fcm-token` (Protected) accepts `{ token }` and saves the token for the authenticated user without duplicates. This stores device tokens; sending push notifications is a separate operation.
 
 ## Quick Error Reference
 

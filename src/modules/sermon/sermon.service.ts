@@ -1,8 +1,8 @@
 import { CategoryModel, SermonModel } from "./sermon.model.js";
 import slugify from "slugify";
 import { CreateSermonInput } from "./sermon.types.js";
-import { UserService } from "../users/user.service.js";
 import mongoose from "mongoose";
+import { hasActiveSubscription } from "../subscriptions/subscription.service.js";
 
 const slugifyFn = (slugify as any).default ? (slugify as any).default : slugify;
 
@@ -11,26 +11,25 @@ export class SermonService {
     return CategoryModel.find().sort({ name: 1 });
   }
 
+  static async getAllSermons(userId?: string) {
+    const sermons = await SermonModel.find().sort({ date: -1 });
+    const entitled = userId ? await hasActiveSubscription(userId) : false;
+    return sermons.map((sermon) => ({
+      ...sermon.toObject(),
+      audio_file: sermon.is_premium && !entitled ? null : sermon.audio_file,
+    }));
+  }
+
   static async getAllSermonsInCategory(categoryId: string, userId?: string) {
     const categoryObjId = new mongoose.Types.ObjectId(categoryId as string);
     const sermons = await SermonModel.find({ category: categoryObjId }).sort({
       date: -1,
     });
-    if (!userId) return sermons;
-
-    const user = await UserService.findByFirebaseId(userId);
-    const isPremium =
-      user?.premium_until && new Date(user.premium_until) > new Date();
-
-    return sermons.map((sermon) => {
-      if (sermon.is_premium && !isPremium) {
-        return {
-          ...sermon.toObject(),
-          audio_file: null,
-        };
-      }
-      return sermon;
-    });
+    const entitled = userId ? await hasActiveSubscription(userId) : false;
+    return sermons.map((sermon) => ({
+      ...sermon.toObject(),
+      audio_file: sermon.is_premium && !entitled ? null : sermon.audio_file,
+    }));
   }
 
   static async create(input: CreateSermonInput) {
@@ -137,17 +136,11 @@ export class SermonService {
     }
     if (!sermon) throw new Error("Sermon not found");
 
-    if (!sermon.is_premium) return sermon;
-
-    if (!userId) throw new Error("Premium content");
-
-    const user = await UserService.findByFirebaseId(userId);
-    const isPremium =
-      user?.premium_until && new Date(user.premium_until) > new Date();
-
-    if (!isPremium) throw new Error("Subscription required");
-
-    return sermon;
+    const entitled = userId ? await hasActiveSubscription(userId) : false;
+    return {
+      ...sermon.toObject(),
+      audio_file: sermon.is_premium && !entitled ? null : sermon.audio_file,
+    };
   }
 
   static async updateSermon(
