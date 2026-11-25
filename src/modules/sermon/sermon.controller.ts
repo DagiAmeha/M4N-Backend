@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { SermonService } from "./sermon.service.js";
+import { uploadedMediaUrl } from "../../middlewares/upload.js";
 
 const audioUrlFromBody = (value: unknown): string | undefined => {
   if (value === undefined || value === null || value === "") return undefined;
@@ -44,7 +45,7 @@ export class SermonController {
 
       const category = await SermonService.createCategory({
         name,
-        imageUrl: file.path,
+        imageUrl: uploadedMediaUrl(file, req),
         description,
       });
 
@@ -69,7 +70,7 @@ export class SermonController {
       const updatePayload: any = {};
       if (name) updatePayload.name = name;
       if (description !== undefined) updatePayload.description = description;
-      if (file) updatePayload.imageUrl = file.path;
+      if (file) updatePayload.imageUrl = uploadedMediaUrl(file, req);
 
       const category = await SermonService.updateCategory(id, updatePayload);
       res.json({ success: true, data: category });
@@ -121,9 +122,9 @@ export class SermonController {
 
       const sermonData = {
         ...req.body,
-        cover_image: files.cover_image[0].path,
+        cover_image: uploadedMediaUrl(files.cover_image[0], req),
         audio_file: files.audio_file
-          ? files.audio_file[0].path
+          ? uploadedMediaUrl(files.audio_file[0], req)
           : audioUrlFromBody(req.body.audio_file),
       };
 
@@ -202,9 +203,9 @@ export class SermonController {
         audio_file?: Express.Multer.File[];
       };
       const filePaths: any = {};
-      if (files?.cover_image) filePaths.cover_image = files.cover_image[0].path;
+      if (files?.cover_image) filePaths.cover_image = uploadedMediaUrl(files.cover_image[0], req);
       if (files?.audio_file) {
-        filePaths.audio_file = files.audio_file[0].path;
+        filePaths.audio_file = uploadedMediaUrl(files.audio_file[0], req);
       } else {
         filePaths.audio_file = audioUrlFromBody(req.body.audio_file);
       }

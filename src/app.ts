@@ -1,4 +1,5 @@
 import express from "express";
+import multer from "multer";
 import cors from "cors";
 import authRoutes from "./modules/auth/auth.routes.js";
 import eventRoutes from "./modules/events/event.routes.js";
@@ -11,11 +12,18 @@ import subscriptionRoutes from "./modules/subscriptions/subscription.routes.js";
 import testimonyRoutes from "./modules/testimonies/testimony.routes.js";
 import donationRoutes from "./modules/donations/donation.routes.js";
 import userRoutes from "./modules/users/user.routes.js";
+import { publicUploadDir } from "./middlewares/upload.js";
 
 const app = express();
+app.set("trust proxy", 1);
 
 // Middleware
 app.use(cors());
+app.use("/uploads", express.static(publicUploadDir, {
+  dotfiles: "deny",
+  index: false,
+  setHeaders: (res) => res.setHeader("X-Content-Type-Options", "nosniff"),
+}));
 app.use(express.text({ type: "application/json" }));
 
 app.use((req, res, next) => {
@@ -75,6 +83,15 @@ app.use(
     res: express.Response,
     next: express.NextFunction,
   ) => {
+    if (err instanceof multer.MulterError) {
+      return res.status(err.code === "LIMIT_FILE_SIZE" ? 413 : 400).json({
+        success: false,
+        message: err.code === "LIMIT_FILE_SIZE" ? "Upload exceeds the 100 MB limit" : err.message,
+      });
+    }
+    if (err instanceof Error && (err.message.startsWith("Unsupported file type") || err.message.startsWith("Unsupported upload field"))) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
     console.error("GLOBAL ERROR:", err);
     res.status(500).json({
       message: err.message,

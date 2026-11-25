@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { EventController } from "./event.controller.js";
 import { authMiddleware, adminMiddleware } from "../auth/auth.middleware.js";
+import { upload } from "../../middlewares/upload.js";
 
 const router = Router();
 
@@ -18,10 +19,10 @@ router.get("/:id", EventController.getEventById);
  */
 
 // POST /api/events => Creates a new event (admin only)
-router.post("/", authMiddleware, adminMiddleware, EventController.createEvent);
+router.post("/", authMiddleware, adminMiddleware, upload.single("cover_image"), EventController.createEvent);
 
 // PUT /api/events/:id => Updates an event (admin only)
-router.put("/:id", authMiddleware, adminMiddleware, EventController.updateEvent);
+router.put("/:id", authMiddleware, adminMiddleware, upload.single("cover_image"), EventController.updateEvent);
 
 // DELETE /api/events/:id => Deletes an event (admin only)
 router.delete("/:id", authMiddleware, adminMiddleware, EventController.deleteEvent);

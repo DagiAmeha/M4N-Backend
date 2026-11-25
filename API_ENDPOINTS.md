@@ -170,7 +170,7 @@ Premium audio URLs are omitted unless the user has an active subscription.
 - Any sermon fields to update
 - Optional files: `cover_image`, `audio_file`; an absolute HTTP(S) `audio_file` URL can also be submitted as a form field.
 
-Uploading a file directly to hosting does not link it to a teaching. The teaching's `audio_file` database field must contain the public URL, either through this update endpoint or an admin data correction.
+Multipart images and audio are saved on the backend server's filesystem under `UPLOAD_DIR/public`; the API stores absolute `/uploads/...` URLs in MongoDB. A file placed manually through cPanel File Manager still needs its public URL saved in the teaching's `audio_file` field through this update endpoint.
 
 ### `DELETE /api/sermons/delete/:slug` (Protected + Admin)
 
@@ -196,6 +196,7 @@ Book details (excludes `fileUrl`).
 
 Checks if user purchased the book, then returns a signed read URL.
 Returns `403` if not purchased.
+Newly uploaded PDFs are stored under `UPLOAD_DIR/private` and the signed URL expires after one hour. Older Cloudinary books retain their existing signed URLs.
 
 ### `POST /api/books/:bookId/buy` (Protected)
 
@@ -335,7 +336,7 @@ Body:
 - `description` (required)
 - `date_time` (required, ISO date string)
 - `location` (required)
-- `cover_image` (optional string)
+- `cover_image` (optional URL string in JSON, or image file in multipart form data)
 - `allows_registration` (optional boolean)
 
 ### `PUT /api/events/:id` (Protected + Admin)
@@ -343,6 +344,8 @@ Body:
 Any update fields:
 
 - `title`, `description`, `date_time`, `location`, `cover_image`, `allows_registration`, `is_full`
+
+For multipart event updates, `cover_image` may be an image file. Boolean fields in multipart form data may be `true` or `false` strings.
 
 ### `DELETE /api/events/:id` (Protected + Admin)
 
@@ -458,6 +461,16 @@ curl -X POST https://church-backend-s1rb.onrender.com/api/testimonies \
 ## Device token sync
 
 - `POST /api/users/fcm-token` (Protected) accepts `{ token }` and saves the token for the authenticated user without duplicates. This stores device tokens; sending push notifications is a separate operation.
+
+## cPanel file storage
+
+- Deploy this backend as the Node application serving your HTTPS API domain. Multipart uploads for teaching covers/audio, categories, events, testimonies, profile images, and book covers are written to the cPanel server's local disk. Book PDFs are stored privately on the same disk.
+- Set `UPLOAD_DIR` to an **absolute, writable, persistent path outside `public_html`**, for example `/home/CPANEL_USER/church-backend/uploads`. Ensure the Node process can create directories there. Do not use a temporary directory or a path erased by redeployment.
+- Set `UPLOAD_PUBLIC_URL` to the exact public prefix for media, for example `https://app.mfni.church/uploads`. The backend serves this prefix itself through `GET /uploads/...`; configure the cPanel proxy to forward that path to the Node app as well as `/api`. If `UPLOAD_PUBLIC_URL` is absent, the backend uses `BASE_URL/uploads`.
+- Ensure `BASE_URL` is the public HTTPS origin of this backend, without `/api`; it is used for signed book links and payment callbacks. Example: `https://app.mfni.church`.
+- New uploads are limited to 100 MB each. The cPanel web server or proxy may have a smaller body-size limit and must permit the intended audio size. Allowed files: JPEG/PNG/WebP/GIF/AVIF images, MP3/M4A/AAC/WAV/OGG/WebM audio, and PDF books.
+- Existing Cloudinary URLs remain usable; this change does not copy existing Cloudinary files or files manually placed in cPanel. Back up `UPLOAD_DIR` together with MongoDB.
+- Test a multipart teaching upload after deployment and open its returned `cover_image` and `audio_file` HTTPS URLs from a device. Restart the Node app after changing environment variables.
 
 ## Quick Error Reference
 

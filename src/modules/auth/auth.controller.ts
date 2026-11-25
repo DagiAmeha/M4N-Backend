@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { AuthService } from "./auth.service.js";
 import { UserService } from "../users/user.service.js";
 import { RegisterInput, UpdateProfileInput } from "../users/user.types.js";
+import { uploadedMediaUrl } from "../../middlewares/upload.js";
 
 export class AuthController {
   /**
@@ -116,7 +117,7 @@ export class AuthController {
       if (updateData.username) allowedFields.username = updateData.username;
       if (updateData.profile_image)
         allowedFields.profile_image = updateData.profile_image;
-      if (req.file) allowedFields.profile_image = req.file.path;
+      if (req.file) allowedFields.profile_image = uploadedMediaUrl(req.file, req);
       if (updateData.phone_number)
         allowedFields.phone_number = updateData.phone_number;
 

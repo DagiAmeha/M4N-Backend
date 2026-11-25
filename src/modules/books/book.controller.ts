@@ -1,6 +1,9 @@
 import { Request, Response } from "express";
 import BookService from "./book.service.js";
 import cloudinary from "../../config/cloudinary.js";
+import jwt from "jsonwebtoken";
+import { ENV } from "../../config/env.js";
+import { privateBookFilePath, uploadedBookFileRef, uploadedMediaUrl } from "../../middlewares/upload.js";
 
 /**
  * Helper to extract Public ID from a Cloudinary URL
@@ -21,6 +24,8 @@ const extractPublicId = (url: string): string => {
 };
 
 export const getBookViewUrl = (fileUrl: string) => {
+  // Existing Cloudinary books keep their signed links after local uploads are enabled.
+  if (!fileUrl.startsWith("https://res.cloudinary.com/")) return fileUrl;
   const publicId = extractPublicId(fileUrl);
 
   // Generate a signed URL using the v2 API
@@ -80,10 +85,10 @@ export class BookController {
         | undefined;
 
       const coverPath = files?.coverImage
-        ? files.coverImage[0].path
+        ? uploadedMediaUrl(files.coverImage[0], req)
         : req.body.coverImage;
       const filePath = files?.file
-        ? files.file[0].path
+        ? uploadedBookFileRef(files.file[0])
         : req.body.fileUrl || req.body.file;
 
       if (!coverPath || !filePath) {
@@ -133,8 +138,17 @@ export class BookController {
         return res.status(404).json({ message: "Book file not found" });
       }
 
-      // Pass the fileUrl to the signer, which now extracts the publicId automatically
-      const signedUrl = getBookViewUrl(book.fileUrl);
+      const signedUrl = book.fileUrl.startsWith("private:")
+        ? (() => {
+            const token = jwt.sign(
+              { kind: "book-file", bookId, reference: book.fileUrl },
+              ENV.JWT_SECRET,
+              { expiresIn: "1h" },
+            );
+            const origin = process.env.BASE_URL?.trim() || `${req.protocol}://${req.get("host")}`;
+            return `${origin.replace(/\/+$/, "")}/api/books/${encodeURIComponent(bookId as string)}/file?token=${encodeURIComponent(token)}`;
+          })()
+        : getBookViewUrl(book.fileUrl);
 
       res.json({
         success: true,
@@ -143,6 +157,26 @@ export class BookController {
     } catch (error) {
       console.error("Read Error:", error);
       res.status(500).json({ success: false });
+    }
+  }
+
+  // GET /books/:bookId/file?token=... - short-lived link returned by /read
+  static async servePrivateBook(req: Request, res: Response) {
+    try {
+      if (typeof req.query.token !== "string") return res.status(401).json({ success: false });
+      const claims = jwt.verify(req.query.token, ENV.JWT_SECRET) as {
+        kind?: string; bookId?: string; reference?: string;
+      };
+      if (claims.kind !== "book-file" || claims.bookId !== req.params.bookId || !claims.reference) {
+        return res.status(403).json({ success: false });
+      }
+      const filePath = privateBookFilePath(claims.reference);
+      if (!filePath) return res.status(403).json({ success: false });
+      res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      return res.sendFile(filePath);
+    } catch {
+      return res.status(403).json({ success: false, message: "Invalid or expired book link" });
     }
   }
 
@@ -159,9 +193,9 @@ export class BookController {
         | undefined;
 
       const coverPath = files?.coverImage
-        ? files.coverImage[0].path
+        ? uploadedMediaUrl(files.coverImage[0], req)
         : undefined;
-      const filePath = files?.file ? files.file[0].path : undefined;
+      const filePath = files?.file ? uploadedBookFileRef(files.file[0]) : undefined;
 
       const payload: any = { ...req.body };
 

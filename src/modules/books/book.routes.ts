@@ -16,6 +16,7 @@ const router = Router();
 router.get("/", BookController.getBooks);
 router.get("/:bookId", BookController.getBook);
 router.get("/:bookId/read", authMiddleware, BookController.readBook);
+router.get("/:bookId/file", BookController.servePrivateBook);
 router.post("/:bookId/buy", authMiddleware, initializeBookPaymentController);
 
 /**

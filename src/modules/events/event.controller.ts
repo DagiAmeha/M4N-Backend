@@ -2,6 +2,17 @@ import { Request, Response } from "express";
 import { EventService } from "./event.service.js";
 import { CreateEventInput, UpdateEventInput } from "./event.types.js";
 import { EventValidator } from "./event.validation.js";
+import { uploadedMediaUrl } from "../../middlewares/upload.js";
+
+const eventInput = (req: Request): Record<string, any> => {
+    const input = { ...req.body };
+    if (req.file) input.cover_image = uploadedMediaUrl(req.file, req);
+    if (input.allows_registration === "true") input.allows_registration = true;
+    if (input.allows_registration === "false") input.allows_registration = false;
+    if (input.is_full === "true") input.is_full = true;
+    if (input.is_full === "false") input.is_full = false;
+    return input;
+};
 
 export class EventController {
     static async getMyEvents(req: Request, res: Response): Promise<void> {
@@ -78,7 +89,7 @@ export class EventController {
      */
     static async createEvent(req: Request, res: Response): Promise<void> {
         try {
-            const input: CreateEventInput = req.body;
+            const input: CreateEventInput = eventInput(req) as CreateEventInput;
 
             const error = EventValidator.validateCreate(input);
             if (error) {
@@ -101,7 +112,7 @@ export class EventController {
      */
     static async updateEvent(req: Request<{ id: string }>, res: Response): Promise<void> {
         try {
-            const input: UpdateEventInput = req.body;
+            const input: UpdateEventInput = eventInput(req) as UpdateEventInput;
 
             if (!input || Object.keys(input).length === 0) {
                 res.status(400).json({ success: false, message: "At least one field must be provided" });
