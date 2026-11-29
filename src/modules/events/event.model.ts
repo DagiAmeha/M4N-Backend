@@ -8,6 +8,8 @@ const eventSchema = new Schema<IEventDocument>({
     location: { type: String, required: true },
     cover_image: { type: String, required: false },
     registration_count: { type: Number, default: 0 },
+    registrationRevision: { type: Number, select: false },
+    capacity: { type: Number, min: 1, default: null },
     is_full: { type: Boolean, default: false },
     allows_registration: { type: Boolean, default: true },
 }, {

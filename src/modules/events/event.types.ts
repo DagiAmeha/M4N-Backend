@@ -7,6 +7,8 @@ export interface IEvent {
 	location: string;
 	cover_image?: string;
 	registration_count: number;
+	registrationRevision?: number;
+	capacity?: number | null;
 	is_full: boolean;
 	allows_registration: boolean;
 	createdAt: Date;
@@ -31,6 +33,8 @@ export interface CreateEventInput {
 	location: string;
 	cover_image?: string;
 	allows_registration?: boolean;
+	capacity?: number | null;
+	is_full?: boolean;
 }
 
 export interface UpdateEventInput {
@@ -41,4 +45,5 @@ export interface UpdateEventInput {
 	cover_image?: string;
 	allows_registration?: boolean;
 	is_full?: boolean;
+	capacity?: number | null;
 }

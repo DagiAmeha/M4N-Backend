@@ -23,11 +23,16 @@ const PurchaseSchema = new Schema<IPurchase>(
     },
     status: {
       type: String,
-      enum: ["pending", "completed", "failed"],
+      enum: ["pending", "completed", "failed", "abandoned"],
       default: "pending",
     },
     paidAt: Date,
+    nextVerificationAt: Date,
+    bookTitle: String,
+    bookCover: String,
   },
   { timestamps: true },
 );
+PurchaseSchema.index({ status: 1, nextVerificationAt: 1, createdAt: 1 });
+PurchaseSchema.index({ userId: 1, book: 1, status: 1 });
 export default mongoose.model("Purchase", PurchaseSchema);

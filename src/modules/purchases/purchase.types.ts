@@ -6,8 +6,11 @@ export interface IPurchase extends Document {
   paymentRef: string; // This will store your Chapa 'tx_ref'
   amount: number;
   currency: string;
-  status: "pending" | "completed" | "failed";
+  status: "pending" | "completed" | "failed" | "abandoned";
   paidAt?: Date;
+  nextVerificationAt?: Date;
+  bookTitle?: string;
+  bookCover?: string;
   createdAt: Date;
   updatedAt: Date;
 }

@@ -34,6 +34,11 @@ const subscriptionSchema = new Schema<ISubscription>(
       type: Number,
       required: true,
     },
+    currency: String,
+    planName: String,
+    durationDays: Number,
+    paidAt: Date,
+    nextVerificationAt: Date,
 
     startDate: {
       type: Date,
@@ -50,6 +55,8 @@ const subscriptionSchema = new Schema<ISubscription>(
   },
 );
 
+subscriptionSchema.index({ status: 1, nextVerificationAt: 1, createdAt: 1 });
+subscriptionSchema.index({ userId: 1, status: 1, endDate: -1 });
 const Subscription = model<ISubscription>("Subscription", subscriptionSchema);
 
 export default Subscription;

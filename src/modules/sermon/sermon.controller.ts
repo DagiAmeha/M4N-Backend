@@ -13,6 +13,17 @@ const audioUrlFromBody = (value: unknown): string | undefined => {
 };
 
 export class SermonController {
+  static async getAdminSermons(req: Request, res: Response) {
+    try {
+      const categoryId = typeof req.query.categoryId === "string" ? req.query.categoryId : undefined;
+      const sermons = categoryId
+        ? await SermonService.getAllSermonsInCategory(categoryId, req.userId, true)
+        : await SermonService.getAllSermons(req.userId, true);
+      res.json({ success: true, data: sermons });
+    } catch {
+      res.status(400).json({ success: false, message: "Failed to load sermons" });
+    }
+  }
   /**
    * GET /categories
    * Phase 1 loading
@@ -20,11 +31,6 @@ export class SermonController {
   static async getAllCategories(req: Request, res: Response) {
     const categories = await SermonService.getAllCategories();
 
-    if (categories.length === 0) {
-      return res
-        .status(404)
-        .json({ success: false, message: "No categories found" });
-    }
     res.status(200).json({ success: true, data: categories });
     return;
   }

@@ -6,7 +6,7 @@ class BookService {
   // Store listing
   static async getAllBooks() {
     return Book.find()
-      .select("title author price coverImage category ")
+      .select("title author price coverImage category description isActive createdAt updatedAt")
       .sort({ createdAt: -1 });
   }
 

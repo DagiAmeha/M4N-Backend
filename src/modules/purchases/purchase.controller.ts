@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import PurchaseService from "./purchase.service.js";
 import Purchase from "./purchase.model.js";
+import { User } from "../users/user.model.js";
 
 export const getMyLibrary = async (req: Request, res: Response) => {
   try {
@@ -27,9 +28,14 @@ export const getAllPurchases = async (req: Request, res: Response) => {
       Purchase.countDocuments(),
     ]);
 
+    const users = await User.find({ firebaseUid: { $in: purchases.map((purchase) => purchase.userId) } })
+      .select("firebaseUid username email").lean();
+    const byUid = new Map(users.map((user) => [user.firebaseUid, user]));
     res.json({
       success: true,
-      data: purchases,
+      data: purchases.map((purchase) => ({
+        ...purchase.toObject(), user: byUid.get(purchase.userId) ?? null,
+      })),
       pagination: { total, page, limit, pages: Math.ceil(total / limit) },
     });
   } catch {

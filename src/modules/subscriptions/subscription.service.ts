@@ -1,12 +1,11 @@
 import Subscription from "./subscription.model.js";
 import { SubscriptionPlan } from "./plan.model.js";
-import { SubscriptionStatus } from "./subscription.types.js";
+import { eligibleSubscriptionStatuses, SubscriptionStatus } from "./subscription.types.js";
 import slugify from "slugify";
 import { ISubscriptionPlan, PlanStatus } from "./plan.types.js";
 import { User } from "../users/user.model.js";
 
 const slugifyFn = (slugify as any).default ? (slugify as any).default : slugify;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 /* ======================================================
    CREATE NEW PLAN (ADMIN)
@@ -42,7 +41,7 @@ export const getUserActiveSubscription = async (userId: string | undefined) => {
   }
   return Subscription.findOne({
     userId,
-    status: { $in: [SubscriptionStatus.ACTIVE, SubscriptionStatus.CANCELLED] },
+    status: { $in: eligibleSubscriptionStatuses },
     endDate: { $gt: new Date() },
   }).sort({ endDate: -1 }).populate("plan");
 };
@@ -55,7 +54,7 @@ export const hasActiveSubscription = async (
 ): Promise<boolean> => {
   const sub = await Subscription.findOne({
     userId,
-    status: { $in: [SubscriptionStatus.ACTIVE, SubscriptionStatus.CANCELLED] },
+    status: { $in: eligibleSubscriptionStatuses },
     endDate: { $gt: new Date() },
   });
 
@@ -66,15 +65,12 @@ export const hasActiveSubscription = async (
    CANCEL SUBSCRIPTION (DOES NOT REMOVE ACCESS UNTIL END)
 ====================================================== */
 export const cancelSubscription = async (userId: string | undefined) => {
-  const sub = await Subscription.findOne({
-    userId,
-    status: SubscriptionStatus.ACTIVE,
-  });
+  if (!userId) throw new Error("User ID is required");
+  const sub = await Subscription.findOneAndUpdate({
+    userId, status: { $in: [SubscriptionStatus.ACTIVE, "ACTIVE"] }, endDate: { $gt: new Date() },
+  }, { status: SubscriptionStatus.CANCELLED }, { sort: { endDate: -1 }, new: true });
 
   if (!sub) throw new Error("No active subscription");
-
-  sub.status = SubscriptionStatus.CANCELLED;
-  await sub.save();
 
   return sub;
 };
@@ -85,38 +81,28 @@ export const cancelSubscription = async (userId: string | undefined) => {
 // services/subscription.service.js
 
 export const expireSubscriptionsService = async () => {
-  try {
-    const now = new Date();
-
-    // 1. Find active subscriptions that are already expired
-    const expiredSubscriptions = await Subscription.find({
-      status: SubscriptionStatus.ACTIVE,
-      endDate: { $lt: now },
+  const now = new Date();
+  const expired = {
+    status: { $in: eligibleSubscriptionStatuses },
+    endDate: { $lte: now },
+  };
+  const userIds = await Subscription.distinct("userId", expired);
+  for (const userId of userIds) {
+    await Subscription.db.transaction(async (session) => {
+      const user = await User.findOneAndUpdate(
+        { firebaseUid: userId }, { $inc: { subscriptionRevision: 1 } }, { session },
+      );
+      await Subscription.updateMany({ ...expired, userId },
+        { status: SubscriptionStatus.EXPIRED }, { session });
+      if (!user) return;
+      const active = await Subscription.findOne({
+        userId, status: { $in: eligibleSubscriptionStatuses }, endDate: { $gt: now },
+      }).sort({ endDate: -1 }).session(session);
+      await User.updateOne({ _id: user._id },
+        active?.endDate ? { is_premium: true, premium_until: active.endDate }
+          : { is_premium: false, $unset: { premium_until: 1 } },
+        { session },
+      );
     });
-
-    if (!expiredSubscriptions.length) {
-      console.log("No subscriptions to expire");
-      return;
-    }
-
-    const subscriptionIds = expiredSubscriptions.map((s) => s._id);
-    const userIds = expiredSubscriptions.map((s) => s.userId);
-
-    // 2. Mark subscriptions as expired
-    await Subscription.updateMany(
-      { _id: { $in: subscriptionIds } },
-      { $set: { status: SubscriptionStatus.EXPIRED } },
-    );
-
-    // 3. Remove user access (example logic — adjust to your system)
-    await User.updateMany(
-      { _id: { $in: userIds } },
-      { $set: { is_premium: false } },
-    );
-
-    console.log(`${subscriptionIds.length} subscriptions expired successfully`);
-  } catch (error) {
-    console.error("Error expiring subscriptions:", error);
-    throw error;
   }
 };

@@ -5,13 +5,19 @@ class PurchaseService {
   // GET USER LIBRARY
   // ===============================
   static async getUserLibrary(userId: string | undefined) {
-    return Purchase.find({
+    const purchases = await Purchase.find({
       userId,
       status: "completed",
     })
-      .populate("book")
+      .populate("book", "-fileUrl")
       .select("book") // fetch book info
-      .sort({ createdAt: -1 });
+      .sort({ paidAt: -1, createdAt: -1 });
+    const seen = new Set<string>();
+    return purchases.filter(({ book }) => {
+      if (!book || seen.has(String(book._id))) return false;
+      seen.add(String(book._id));
+      return true;
+    });
   }
 
   // ===============================

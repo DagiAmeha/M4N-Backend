@@ -9,6 +9,7 @@ jest.unstable_mockModule('../src/modules/events/event.model.js', () => {
 
   class Event {
     _id: string;
+    static collection = { name: "events" };
 
     constructor(data: any) {
       this._id = `${++counter}`;
@@ -74,8 +75,7 @@ const { EventController } = await import('../src/modules/events/event.controller
 describe('GET /api/events/my-events', () => {
     it('returns only the authenticated user registrations', async () => {
         const registrations = [{ event_id: 'event-1', user_id: 'firebase-uid' }];
-        const sort = jest.fn(async () => registrations);
-        const find = jest.spyOn(EventRegistration, 'find').mockReturnValue({ sort } as any);
+        const aggregate = jest.spyOn(EventRegistration, 'aggregate').mockResolvedValue(registrations);
         const req: any = { userId: 'firebase-uid' };
         const res: any = {
             status: jest.fn().mockReturnThis(),
@@ -84,11 +84,13 @@ describe('GET /api/events/my-events', () => {
 
         await EventController.getMyEvents(req, res);
 
-        expect(find).toHaveBeenCalledWith({ user_id: 'firebase-uid' });
-        expect(sort).toHaveBeenCalledWith({ createdAt: -1 });
+        expect(aggregate).toHaveBeenCalledWith(expect.arrayContaining([
+            { $match: { user_id: 'firebase-uid' } },
+            { $unwind: "$event" },
+        ]));
         expect(res.status).toHaveBeenCalledWith(200);
         expect(res.json).toHaveBeenCalledWith({ success: true, data: registrations });
-        find.mockRestore();
+        aggregate.mockRestore();
     });
 });
 

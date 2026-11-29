@@ -6,16 +6,33 @@ import {
 import { UserService } from "../users/user.service.js";
 import Purchase from "../purchases/purchase.model.js";
 import Donation from "../donations/donation.model.js";
+import Subscription from "../subscriptions/subscription.model.js";
+import { SubscriptionStatus } from "../subscriptions/subscription.types.js";
 
 export const getPaymentHistoryController = async (req: Request, res: Response) => {
   try {
-    const purchases = await Purchase.find({ userId: req.userId })
-      .populate("book", "title coverImage")
-      .sort({ createdAt: -1 });
-    const donations = await Donation.find({ userId: req.userId }).sort({ createdAt: -1 });
+    const userId = req.userId;
+    if (!userId) return res.status(401).json({ message: "Authentication is required" });
+    const paidOrder = { paidAt: -1, createdAt: -1, _id: -1 } as const;
+    const [purchases, donations, subscriptions] = await Promise.all([
+      Purchase.find({ userId, status: "completed" })
+        .select("book bookTitle bookCover amount status paidAt createdAt")
+        .populate("book", "title coverImage").sort(paidOrder).lean(),
+      Donation.find({ userId, status: "completed" })
+        .select("amount currency status paidAt createdAt").sort(paidOrder).lean(),
+      Subscription.find({
+        userId,
+        $or: [
+          { paidAt: { $type: "date" } },
+          { status: { $in: [SubscriptionStatus.ACTIVE, SubscriptionStatus.CANCELLED, SubscriptionStatus.EXPIRED,
+            "ACTIVE", "CANCELLED", "EXPIRED"] }, startDate: { $type: "date" } },
+        ],
+      }).select("plan planName amount currency paidAt startDate createdAt")
+        .populate("plan", "name currency").sort(paidOrder).lean(),
+    ]);
     return res.status(200).json({
       success: true,
-      data: { purchases, donations },
+      data: { purchases, donations, subscriptions },
     });
   } catch (error) {
     console.error("getPaymentHistoryController error:", error);
@@ -58,8 +75,12 @@ export const initializeBookPaymentController = async (
 
     return res.status(200).json({ checkoutUrl });
   } catch (error) {
-    console.error("initializeBookPaymentController error:", error);
-    return res.status(500).json({ message: "Failed to initialize payment" });
+    const message = error instanceof Error ? error.message : "";
+    if (message === "Invalid book ID" || message === "Invalid book price") return res.status(400).json({ message });
+    if (message === "Book not found" || message === "Account profile not found") return res.status(404).json({ message });
+    if (message === "Book already purchased") return res.status(409).json({ message });
+    if (message === "Payment service is not configured") return res.status(503).json({ message });
+    return res.status(502).json({ message: "Failed to initialize payment" });
   }
 };
 export const initializeSubscriptionPaymentController = async (

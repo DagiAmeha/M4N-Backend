@@ -1,19 +1,21 @@
 import axios from "axios";
-import mongoose, { Types } from "mongoose";
+import { randomUUID } from "node:crypto";
+import mongoose from "mongoose";
 import Purchase from "../purchases/purchase.model.js";
 import Book from "../books/book.model.js";
 import { SubscriptionPlan } from "../subscriptions/plan.model.js";
 import Subscription from "../subscriptions/subscription.model.js";
-import { SubscriptionStatus } from "../subscriptions/subscription.types.js";
+import { eligibleSubscriptionStatuses, SubscriptionStatus } from "../subscriptions/subscription.types.js";
 import { User } from "../users/user.model.js";
-import { PaymentPendingError } from "./payment-result.js";
+import { PaymentVerificationError, verifyChapaTransaction } from "./chapa-verification.js";
 
-interface ChapaVerifyResponse {
-  data?: {
-    status?: string;
-    amount?: number | string;
-  };
-}
+const generateTxRef = (prefix: string) =>
+  `${prefix}-${randomUUID().replace(/-/g, "").slice(0, 24)}`;
+
+const formatChapaError = (error: unknown) => {
+  const err = error as { response?: { data?: unknown }; message?: string };
+  return err?.response?.data ?? err?.message ?? error;
+};
 /**
  * ================================
  * INITIALIZE PAYMENT
@@ -33,17 +35,24 @@ export const initializeBookPayment = async (paymentData: {
       ? paymentData.bookId[0]
       : paymentData.bookId;
 
+    if (!mongoose.isObjectIdOrHexString(bookId)) throw new Error("Invalid book ID");
     const bookObjId = new mongoose.Types.ObjectId(bookId);
     // 1. Get book from database (NEVER trust client price)
     const book = await Book.findById(bookObjId);
-    if (!book) {
+    if (!book || book.isActive === false) {
       throw new Error("Book not found");
     }
-
+    if (await Purchase.exists({ userId: paymentData.userId, book: bookObjId, status: "completed" })) {
+      throw new Error("Book already purchased");
+    }
     const amount = Number(book.price);
+    if (!Number.isFinite(amount) || amount <= 0) throw new Error("Invalid book price");
+    const chapaKey = process.env.CHAPA_SECRET || process.env.CHAPA_TEST_SECRET_KEY;
+    const baseUrl = process.env.BASE_URL?.replace(/\/+$/, "");
+    if (!chapaKey || !baseUrl) throw new Error("Payment service is not configured");
 
     // 2. Generate unique transaction reference
-    const tx_ref = `church-tx-${Date.now()}`;
+    const tx_ref = generateTxRef("church-tx");
 
     // 3. Prepare payload for Chapa
     const payload = {
@@ -55,10 +64,10 @@ export const initializeBookPayment = async (paymentData: {
       tx_ref: tx_ref,
 
       // Chapa notifies backend here
-      callback_url: `${process.env.BASE_URL}/api/payments/book/verify/${tx_ref}`,
+      callback_url: `${baseUrl}/api/payments/book/verify/${tx_ref}`,
 
       // User browser redirected here
-      return_url: `${process.env.BASE_URL}/api/payments/book/verify/${tx_ref}`,
+      return_url: `${baseUrl}/api/payments/book/verify/${tx_ref}`,
     };
 
     // 4. Call Chapa initialize API
@@ -67,8 +76,9 @@ export const initializeBookPayment = async (paymentData: {
       payload,
       {
         headers: {
-          Authorization: `Bearer ${process.env.CHAPA_SECRET || process.env.CHAPA_TEST_SECRET_KEY}`,
+          Authorization: `Bearer ${chapaKey}`,
         },
+        timeout: 15_000,
       },
     );
 
@@ -85,13 +95,15 @@ export const initializeBookPayment = async (paymentData: {
       amount,
       paymentRef: tx_ref,
       status: "pending",
+      bookTitle: book.title,
+      bookCover: book.coverImage,
     });
 
     // 6. Send checkout link to frontend
     return checkoutUrl;
   } catch (error) {
-    console.error("Payment Initialization Error:", error);
-    throw new Error("Failed to initialize payment");
+    console.error("Payment Initialization Error:", formatChapaError(error));
+    throw error;
   }
 };
 
@@ -102,63 +114,17 @@ export const initializeBookPayment = async (paymentData: {
  * Called by Chapa after payment.
  * Confirms payment and unlocks book.
  */
-export const verifyBookPayment = async (tx_ref: string | string[]) => {
-  try {
-    // 1. Find purchase record
-    const purchase = await Purchase.findOne({ paymentRef: tx_ref });
+export const verifyBookPayment = async (reference: string) => {
+  const purchase = await Purchase.findOne({ paymentRef: reference });
+  if (!purchase) throw new PaymentVerificationError("Purchase not found");
+  if (purchase.status === "completed") return true;
 
-    if (!purchase) {
-      throw new Error("Purchase not found");
-    }
-
-    // Prevent duplicate processing
-    if (purchase.status === "completed") {
-      return true;
-    }
-
-    // 2. Verify with Chapa servers
-
-    const response = await axios.get<ChapaVerifyResponse>(
-      `https://api.chapa.co/v1/transaction/verify/${tx_ref}`,
-      {
-        headers: {
-          Authorization: `Bearer ${process.env.CHAPA_SECRET || process.env.CHAPA_TEST_SECRET_KEY}`,
-        },
-      },
-    );
-
-    const paymentStatus = response.data?.data?.status;
-    const paidAmount = Number(response.data?.data?.amount);
-
-    // 3. Validate amount matches purchase
-    if (paidAmount !== purchase.amount) {
-      throw new Error("Payment amount mismatch");
-    }
-
-    // 4. Update purchase based on payment result
-    if (paymentStatus === "success") {
-      await Purchase.updateOne(
-        { paymentRef: tx_ref },
-        {
-          status: "completed",
-          paidAt: new Date(),
-        },
-      );
-      return true;
-    }
-
-    if (paymentStatus !== "failed" && paymentStatus !== "cancelled") {
-      throw new PaymentPendingError("Payment is awaiting confirmation");
-    }
-    // Confirmed failure
-    await Purchase.updateOne({ paymentRef: tx_ref }, { status: "failed" });
-
-    return false;
-  } catch (error) {
-    console.error("Payment Verification Error:", error);
-    if (error instanceof PaymentPendingError) throw error;
-    throw new Error("Payment verification failed");
-  }
+  const paid = await verifyChapaTransaction(reference, purchase.amount, "ETB");
+  await Purchase.updateOne(
+    { _id: purchase._id, status: { $in: ["pending", "failed", "abandoned"] } },
+    paid ? { status: "completed", paidAt: new Date() } : { status: "failed" },
+  );
+  return paid || Boolean(await Purchase.exists({ _id: purchase._id, status: "completed" }));
 };
 
 export const initializeSubscriptionPayment = async (paymentData: {
@@ -168,9 +134,13 @@ export const initializeSubscriptionPayment = async (paymentData: {
   planId: string | string[];
   userId: string | undefined;
 }) => {
+  if (!mongoose.isObjectIdOrHexString(paymentData.planId) || !paymentData.userId) {
+    throw new Error("Invalid subscription plan");
+  }
   const plan = await SubscriptionPlan.findById(paymentData.planId);
 
-  if (!plan || plan.status !== "active") {
+  if (!plan || plan.status !== "active" || !Number.isFinite(plan.price) || plan.price <= 0 ||
+      !Number.isSafeInteger(plan.durationDays) || plan.durationDays <= 0) {
     throw new Error("Invalid subscription plan");
   }
 
@@ -179,9 +149,10 @@ export const initializeSubscriptionPayment = async (paymentData: {
   if (!chapaKey) {
     throw new Error("Chapa API key is not configured");
   }
+  const baseUrl = process.env.BASE_URL?.replace(/\/+$/, "");
+  if (!baseUrl) throw new Error("Chapa API key is not configured");
 
-  const tx_ref = `church-sub-${Date.now()}`;
-  console.log("Generated tx_ref:", tx_ref);
+  const tx_ref = generateTxRef("church-sub");
 
   const payload = {
     amount: plan.price.toString(),
@@ -190,15 +161,21 @@ export const initializeSubscriptionPayment = async (paymentData: {
     first_name: paymentData.firstName,
     last_name: paymentData.lastName,
     tx_ref,
-    callback_url: `${process.env.BASE_URL}/api/payments/subscription/verify/${tx_ref}`,
-    return_url: `${process.env.BASE_URL}/api/payments/subscription/verify/${tx_ref}`,
+    callback_url: `${baseUrl}/api/payments/subscription/verify/${tx_ref}`,
+    return_url: `${baseUrl}/api/payments/subscription/verify/${tx_ref}`,
   };
 
-  const response = await axios.post<{ data?: { checkout_url?: string } }>(
-    "https://api.chapa.co/v1/transaction/initialize",
-    payload,
-    { headers: { Authorization: `Bearer ${chapaKey}` } },
-  );
+  let response;
+  try {
+    response = await axios.post<{ data?: { checkout_url?: string } }>(
+      "https://api.chapa.co/v1/transaction/initialize",
+      payload,
+      { headers: { Authorization: `Bearer ${chapaKey}` }, timeout: 15_000 },
+    );
+  } catch (error) {
+    console.error("Subscription Initialization Error:", formatChapaError(error));
+    throw new Error("Failed to initialize subscription payment");
+  }
 
   const checkoutUrl = response.data?.data?.checkout_url;
   if (!checkoutUrl) {
@@ -210,103 +187,65 @@ export const initializeSubscriptionPayment = async (paymentData: {
     plan: plan._id,
     paymentRef: tx_ref,
     amount: plan.price,
+    currency: plan.currency,
+    durationDays: plan.durationDays,
+    planName: plan.name,
     status: SubscriptionStatus.PENDING,
   });
 
   return checkoutUrl;
 };
 
-export const verifySubscriptionPayment = async (tx_ref: string | string[]) => {
-  try {
-    const subscription = await Subscription.findOne({ paymentRef: tx_ref });
-    const userId = subscription?.userId;
+export const verifySubscriptionPayment = async (reference: string) => {
+  const subscription = await Subscription.findOne({ paymentRef: reference });
+  if (!subscription) throw new PaymentVerificationError("Subscription not found");
+  if (subscription.paidAt || subscription.startDate) return true;
 
-    if (!subscription) throw new Error("Subscription not found");
+  const plan = await SubscriptionPlan.findById(subscription.plan);
+  const currency = subscription.currency ?? plan?.currency ?? "ETB";
+  const paid = await verifyChapaTransaction(reference, subscription.amount, currency);
+  const pending = { $in: [SubscriptionStatus.PENDING, SubscriptionStatus.FAILED, SubscriptionStatus.ABANDONED, "PENDING", "FAILED"] as const };
+  if (!paid) {
+    await Subscription.updateOne({ _id: subscription._id, status: pending }, { status: SubscriptionStatus.FAILED });
+    return Boolean(await Subscription.exists({ _id: subscription._id, startDate: { $exists: true } }));
+  }
 
-    // prevent duplicate processing
-    if (subscription.status === SubscriptionStatus.ACTIVE) return true;
-
-    const chapaKey =
-      process.env.CHAPA_SECRET || process.env.CHAPA_TEST_SECRET_KEY;
-    if (!chapaKey) {
-      throw new Error("Chapa API key is not configured");
-    }
-
-    const response = await axios.get<ChapaVerifyResponse>(
-      `https://api.chapa.co/v1/transaction/verify/${tx_ref}`,
-      {
-        headers: {
-          Authorization: `Bearer ${chapaKey}`,
-        },
-      },
+  const durationDays = subscription.durationDays ?? plan?.durationDays;
+  if (!durationDays || durationDays <= 0) throw new Error("Subscription duration is unavailable");
+  return Subscription.db.transaction(async (session) => {
+    // Serialize payments and expiry for the same account.
+    const user = await User.findOneAndUpdate(
+      { firebaseUid: subscription.userId },
+      { $inc: { subscriptionRevision: 1 } },
+      { session },
     );
-
-    const paymentStatus = response.data?.data?.status;
-    const paidAmount = Number(response.data?.data?.amount);
-
-    if (paidAmount !== subscription.amount) {
-      throw new Error("Subscription amount mismatch");
-    }
-
-    if (paymentStatus !== "success") {
-      if (paymentStatus !== "failed" && paymentStatus !== "cancelled") {
-        throw new PaymentPendingError("Payment is awaiting confirmation");
-      }
-      await Subscription.updateOne(
-        { paymentRef: tx_ref },
-        { status: SubscriptionStatus.FAILED },
-      );
-      return false;
-    }
-
-    // ===== ACTIVATE OR EXTEND SUBSCRIPTION =====
+    if (!user) throw new Error("Account profile not found");
+    const current = await Subscription.findById(subscription._id).session(session);
+    if (current?.paidAt || current?.startDate) return true;
+    if (!current) throw new Error("Subscription not found");
 
     const now = new Date();
-    const plan = await SubscriptionPlan.findById(subscription.plan);
-    if (!plan) throw new Error("Subscription plan not found");
-    const durationMs = plan.durationDays * 24 * 60 * 60 * 1000;
-
-    const existingActive = await Subscription.findOne({
+    const previous = await Subscription.findOne({
       userId: subscription.userId,
       plan: subscription.plan,
-      status: SubscriptionStatus.ACTIVE,
+      status: { $in: eligibleSubscriptionStatuses },
       endDate: { $gt: now },
-    });
+    }).sort({ endDate: -1 }).session(session);
+    const endDate = new Date((previous?.endDate ?? now).getTime() + durationDays * 86_400_000);
 
-    if (existingActive && existingActive.endDate) {
-      await Subscription.deleteOne({ _id: subscription._id }); // remove pending record
-
-      existingActive.endDate = new Date(
-        existingActive.endDate.getTime() + durationMs,
-      );
-      existingActive.paymentRef = Array.isArray(tx_ref) ? tx_ref[0] : tx_ref; // update payment ref for renewals
-
-      await existingActive.save();
-    } else {
-      // activate new subscription
-      await Subscription.updateOne(
-        { paymentRef: tx_ref },
-        {
-          status: SubscriptionStatus.ACTIVE,
-          startDate: now,
-          endDate: new Date(now.getTime() + durationMs),
-        },
-      );
-    }
-
-    const activeSubscription = await Subscription.findOne({
-      userId: subscription.userId,
+    await Subscription.updateOne({ _id: current._id }, {
       status: SubscriptionStatus.ACTIVE,
-      endDate: { $gt: now },
-    }).sort({ endDate: -1 });
-    await User.updateOne(
-      { firebaseUid: userId },
-      { premium_until: activeSubscription?.endDate, is_premium: true },
-    );
+      startDate: now,
+      paidAt: now,
+      endDate,
+      currency,
+    }, { session });
+    const longest = await Subscription.findOne({
+      userId: subscription.userId, status: { $in: eligibleSubscriptionStatuses }, endDate: { $gt: now },
+    }).sort({ endDate: -1 }).session(session);
+    await User.updateOne({ _id: user._id }, {
+      is_premium: true, premium_until: longest?.endDate ?? endDate,
+    }, { session });
     return true;
-  } catch (error) {
-    console.error("Subscription verification error:", error);
-    if (error instanceof PaymentPendingError) throw error;
-    throw new Error("Subscription verification failed");
-  }
+  });
 };

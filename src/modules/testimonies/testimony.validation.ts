@@ -47,8 +47,8 @@ export class TestimonyValidator {
       return "title must be at least 3 characters long";
     }
 
-    if (data.verse !== undefined && (typeof data.verse !== "string" || !data.verse.trim())) {
-      return "verse must be a non-empty string";
+    if (data.verse !== undefined && typeof data.verse !== "string") {
+      return "verse must be a string";
     }
 
     if (

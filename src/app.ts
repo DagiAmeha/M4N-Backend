@@ -13,6 +13,8 @@ import subscriptionRoutes from "./modules/subscriptions/subscription.routes.js";
 import testimonyRoutes from "./modules/testimonies/testimony.routes.js";
 import donationRoutes from "./modules/donations/donation.routes.js";
 import userRoutes from "./modules/users/user.routes.js";
+import dashboardRoutes from "./modules/dashboard/dashboard.routes.js";
+import liveRoutes from "./modules/live/live.routes.js";
 import { publicUploadDir } from "./middlewares/upload.js";
 import { paymentResultHtml } from "./modules/payments/payment-result.js";
 
@@ -60,16 +62,7 @@ app.get("/payment-result", (req, res) => {
   res.type("html").send(paymentResultHtml(req.query.status));
 });
 
-app.get("/api/live", (_req, res) => {
-  const youtubeVideoId = process.env.LIVE_YOUTUBE_VIDEO_ID || "";
-  res.json({
-    success: true,
-    data: {
-      isLiveNow: process.env.LIVE_IS_NOW === "true" && youtubeVideoId.length > 0,
-      youtubeVideoId,
-    },
-  });
-});
+app.use("/api/live", liveRoutes);
 
 // API Routes
 app.use("/api/auth", authRoutes);
@@ -82,6 +75,7 @@ app.use("/api/events", eventRoutes);
 app.use("/api/testimonies", testimonyRoutes);
 app.use("/api/donations", donationRoutes);
 app.use("/api/users", userRoutes);
+app.use("/api/dashboard", dashboardRoutes);
 
 
 // 404 handler

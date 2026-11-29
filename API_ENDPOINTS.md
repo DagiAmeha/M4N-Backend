@@ -269,7 +269,9 @@ curl -X POST https://church-backend-s1rb.onrender.com/api/payments/initialize \
 
 ### `GET /api/payments/history` (Protected)
 
-Returns `{ data: { purchases: [...], donations: [...] } }` for the signed-in user.
+Returns `{ data: { purchases: [...], donations: [...], subscriptions: [...] } }` for the signed-in user. History shows verified payments. Clients should display `paidAt`, falling back to the legacy `startDate` for subscriptions or `createdAt` when the paid date is missing. Admin payment lists retain checkout attempts.
+
+The server reconciles outstanding checkout attempts with Chapa in the background. It can mark a checkout abandoned after two days when Chapa explicitly reports it is unpaid. Late verified success can still complete the record. Registration, donation settlement, and subscription settlement use MongoDB transactions and require a replica set or sharded cluster, as provided by Atlas.
 
 ---
 
@@ -324,7 +326,7 @@ Get single event by MongoDB id.
 
 ### `GET /api/events/my-events` (Protected)
 
-Returns registrations for the signed-in user in `data`. Each entry contains `event_id`, `user_id`, and timestamps.
+Returns registrations for existing events in `data`. Each entry contains `event_id`, `user_id`, timestamps, and an `event` object with its title and date.
 
 ### Admin
 
@@ -338,12 +340,14 @@ Body:
 - `location` (required)
 - `cover_image` (optional URL string in JSON, or image file in multipart form data)
 - `allows_registration` (optional boolean)
+- `capacity` (optional positive integer or null for unlimited)
 
 ### `PUT /api/events/:id` (Protected + Admin)
 
 Any update fields:
 
-- `title`, `description`, `date_time`, `location`, `cover_image`, `allows_registration`, `is_full`
+- `title`, `description`, `date_time`, `location`, `cover_image`, `allows_registration`, `is_full`, `capacity`
+- Use `is_full` to set the manual override. Reads return effective `is_full` and the separate override in `manually_full`.
 
 For multipart event updates, `cover_image` may be an image file. Boolean fields in multipart form data may be `true` or `false` strings.
 
@@ -355,7 +359,7 @@ Delete event.
 
 ### `POST /api/events/:id/register` (Protected)
 
-Registers current user for event.
+Registers a user with a verified email for an upcoming event with open registration.
 Can return `409` for already registered/full/registration not allowed.
 
 ### `DELETE /api/events/:id/unregister` (Protected)
@@ -450,7 +454,21 @@ curl -X POST https://church-backend-s1rb.onrender.com/api/testimonies \
 ## Live status
 
 - `GET /api/live` returns `{ data: { isLiveNow, youtubeVideoId } }` for the mobile home screen.
-- Set `LIVE_YOUTUBE_VIDEO_ID` and `LIVE_IS_NOW=true` in the backend environment to mark a stream live. With no configured video, the endpoint reports offline.
+- `POST /api/live/start` (Admin) accepts `{ youtubeVideoId, durationMinutes }`. The video ID must be 11 characters and the duration a whole number from 1 to 1440. The session is stored in MongoDB and expires automatically for status reads.
+- `POST /api/live/stop` (Admin) stops the current session.
+- `LIVE_YOUTUBE_VIDEO_ID` and `LIVE_IS_NOW` remain a fallback until the first live session is started or stopped through the dashboard.
+
+## Admin dashboard
+
+All routes below require a Firebase ID token and an admin account.
+
+- `GET /api/auth/users?page=1&limit=20`: paginated user list.
+- `GET /api/sermons/admin?categoryId=<mongoObjectId>`: sermons with premium audio URLs for management; omit `categoryId` for all sermons.
+- `GET /api/events/:id/registrations`: registered users and registration timestamps.
+- `GET /api/purchase/all?page=1&limit=100`: paginated book purchases with book and user details.
+- `GET /api/subscription/all?page=1&limit=100`: paginated subscriptions with plan and user details.
+- `GET /api/donations/all?page=1&limit=100`: paginated donations with user details.
+- `GET /api/dashboard/graph?year=2026`: monthly counts and amounts for completed book purchases, donations, and paid subscriptions.
 
 ## Donations
 

@@ -12,7 +12,7 @@ const eventRegistrationSchema = new Schema<IEventRegistrationDocument>(
 );
 
 eventRegistrationSchema.index({ event_id: 1, user_id: 1 }, { unique: true });
-eventRegistrationSchema.index({ event_id: 1 });
+eventRegistrationSchema.index({ user_id: 1, createdAt: -1 });
 
 export const EventRegistration = mongoose.model<IEventRegistrationDocument>(
     "EventRegistration",

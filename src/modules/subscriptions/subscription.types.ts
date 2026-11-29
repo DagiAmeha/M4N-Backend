@@ -6,18 +6,28 @@ export enum SubscriptionStatus {
   EXPIRED = "expired",
   CANCELLED = "cancelled",
   FAILED = "failed", // used when renewal payment processed
+  ABANDONED = "abandoned",
 }
+
+export const eligibleSubscriptionStatuses = [
+  SubscriptionStatus.ACTIVE, SubscriptionStatus.CANCELLED, "ACTIVE", "CANCELLED",
+] as const;
 
 export interface ISubscription {
   userId: string;
 
   plan: Types.ObjectId;
 
-  status: SubscriptionStatus;
+  status: SubscriptionStatus | Uppercase<SubscriptionStatus>;
 
   paymentRef: string;
 
   amount: number;
+  currency?: string;
+  planName?: string;
+  durationDays?: number;
+  paidAt?: Date;
+  nextVerificationAt?: Date;
 
   startDate?: Date;
   endDate?: Date;

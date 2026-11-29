@@ -8,7 +8,27 @@ import {
 
 export class EventService {
     static async getMyEvents(userId: string) {
-        return EventRegistration.find({ user_id: userId }).sort({ createdAt: -1 });
+        return EventRegistration.aggregate([
+            { $match: { user_id: userId } },
+            { $sort: { createdAt: -1 } },
+            { $lookup: { from: Event.collection.name, localField: "event_id", foreignField: "_id", as: "event" } },
+            { $unwind: "$event" },
+            { $project: { user_id: 1, event_id: 1, createdAt: 1, updatedAt: 1, "event.title": 1, "event.date_time": 1 } },
+        ]);
+    }
+
+    private static toResponse(event: IEventDocument, count: number) {
+        return {
+            ...event.toObject(),
+            registration_count: count,
+            manually_full: event.is_full,
+            is_full: event.is_full || (event.capacity != null && count >= event.capacity),
+        };
+    }
+
+    static async eventWithRegistrationCount(event: IEventDocument) {
+        const count = await EventRegistration.countDocuments({ event_id: event._id });
+        return EventService.toResponse(event, count);
     }
 
     /**
@@ -26,7 +46,7 @@ export class EventService {
         page?: number;
         limit?: number;
         upcoming?: boolean;
-    } = {}): Promise<{ events: IEventDocument[]; total: number }> {
+    } = {}) {
         const { page = 1, limit = 10, upcoming = false } = options;
         const skip = (page - 1) * limit;
 
@@ -37,13 +57,19 @@ export class EventService {
 
         const [events, total] = await Promise.all([
             Event.find(query)
-                .sort({ date_time: 1 })
+                .sort({ date_time: 1, _id: 1 })
                 .skip(skip)
                 .limit(limit),
             Event.countDocuments(query),
         ]);
 
-        return { events, total };
+        if (events.length === 0) return { events: [], total };
+        const counts = await EventRegistration.aggregate<{ _id: unknown; count: number }>([
+            { $match: { event_id: { $in: events.map((event) => event._id) } } },
+            { $group: { _id: "$event_id", count: { $sum: 1 } } },
+        ]);
+        const byId = new Map(counts.map(({ _id, count }) => [String(_id), count]));
+        return { events: events.map((event) => EventService.toResponse(event, byId.get(String(event._id)) ?? 0)), total };
     }
 
     /**
@@ -66,78 +92,48 @@ export class EventService {
         });
     }
 
-    /**
-     * Delete an event
-     */
     static async deleteEvent(id: string): Promise<boolean> {
-        const result = await Event.findByIdAndDelete(id);
-        return !!result; // Double Banger
+        return Event.db.transaction(async (session) => {
+            const event = await Event.findByIdAndDelete(id, { session });
+            if (!event) return false;
+            await EventRegistration.deleteMany({ event_id: event._id }, { session });
+            return true;
+        });
     }
 
-    /**
-     * Register a user for an event (Atomic update)
-     */
-    static async registerForEvent(
-        eventId: string,
-        userId: string
-    ): Promise<IEventDocument | null> {
-        const check = await Event.findById(eventId);
-        if (!check) throw new Error("Event not found");
-        if (!check.allows_registration) throw new Error("Registration is not allowed");
-        if (check.is_full) throw new Error("Event is already full");
+    static async registerForEvent(eventId: string, userId: string) {
+        return Event.db.transaction(async (session) => {
+            const event = await Event.findByIdAndUpdate(eventId, { $inc: { registrationRevision: 1 } }, { session });
+            if (!event) throw new Error("Event not found");
 
-        try {
-            await EventRegistration.create({ event_id: check._id, user_id: userId });
-        } catch (error: any) {
-            if (error?.code === 11000) {
+            const filter = { event_id: eventId, user_id: userId };
+            if (await EventRegistration.exists(filter).session(session)) {
                 throw new Error("Already registered");
             }
-            throw error;
-        }
+            if (!event.allows_registration || event.date_time <= new Date()) {
+                throw new Error("Registration is not allowed");
+            }
+            const registrationCount = await EventRegistration.countDocuments({ event_id: eventId }).session(session);
+            if (event.is_full || (event.capacity != null && registrationCount >= event.capacity)) {
+                throw new Error("Event is already full");
+            }
 
-        const updated = await Event.findByIdAndUpdate(
-            eventId,
-            { $inc: { registration_count: 1 } },
-            { new: true }
-        );
-
-        if (!updated) {
-            await EventRegistration.deleteOne({ event_id: eventId, user_id: userId });
-            throw new Error("Event not found");
-        }
-
-        return updated;
+            await EventRegistration.create([filter], { session });
+            const count = registrationCount + 1;
+            await Event.updateOne({ _id: eventId }, { registration_count: count }, { session });
+            return EventService.toResponse(event, count);
+        });
     }
 
-    /**
-     * Unregister from an event (Atomic update)
-     */
-    static async unregisterFromEvent(
-        eventId: string,
-        userId: string
-    ): Promise<IEventDocument | null> {
-        const removed = await EventRegistration.deleteOne({
-            event_id: eventId,
-            user_id: userId,
+    static async unregisterFromEvent(eventId: string, userId: string) {
+        return Event.db.transaction(async (session) => {
+            const event = await Event.findByIdAndUpdate(eventId, { $inc: { registrationRevision: 1 } }, { session });
+            if (!event) throw new Error("Event not found");
+            const removed = await EventRegistration.deleteOne({ event_id: eventId, user_id: userId }, { session });
+            if (!removed.deletedCount) throw new Error("Not registered");
+            const count = await EventRegistration.countDocuments({ event_id: eventId }).session(session);
+            await Event.updateOne({ _id: eventId }, { registration_count: count }, { session });
+            return EventService.toResponse(event, count);
         });
-
-        if (removed.deletedCount === 0) {
-            const check = await Event.findById(eventId);
-            if (!check) throw new Error("Event not found");
-            throw new Error("Not registered");
-        }
-
-        const updated = await Event.findOneAndUpdate(
-            { _id: eventId, registration_count: { $gt: 0 } },
-            { $inc: { registration_count: -1 } },
-            { new: true }
-        );
-
-        if (!updated) {
-            await Event.updateOne({ _id: eventId }, { $set: { registration_count: 0 } });
-            return Event.findById(eventId);
-        }
-
-        return updated;
     }
 }

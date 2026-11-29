@@ -29,8 +29,16 @@ export function validateProductionEnvironment(env: NodeJS.ProcessEnv = process.e
   }
   for (const origin of (env.CORS_ORIGINS || "").split(",").map((value) => value.trim()).filter(Boolean)) {
     try {
-      if (new URL(origin).origin !== origin || !origin.startsWith("https://")) throw new Error();
-    } catch { errors.push("CORS_ORIGINS must contain comma-separated HTTPS origins without trailing slashes"); }
+      const parsed = new URL(origin);
+      const isLocalhostHttp =
+        parsed.protocol === "http:" &&
+        (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1");
+      if (parsed.origin !== origin || (parsed.protocol !== "https:" && !isLocalhostHttp)) {
+        throw new Error();
+      }
+    } catch {
+      errors.push("CORS_ORIGINS must contain comma-separated HTTPS origins (or http://localhost) without trailing slashes");
+    }
   }
   if (env.UPLOAD_DIR && (!path.isAbsolute(env.UPLOAD_DIR) || env.UPLOAD_DIR.split(/[\\/]/).includes("public_html"))) {
     errors.push("UPLOAD_DIR must be an absolute persistent path outside public_html");

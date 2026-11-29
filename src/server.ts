@@ -9,6 +9,7 @@ const startServer = async () => {
     const { default: app } = await import("./app.js");
     const { connectDB } = await import("./config/db.js");
     const { startSubscriptionExpiryJob } = await import("./jobs/subscription-expiry.job.js");
+    const { startPaymentReconciliationJob } = await import("./jobs/payment-reconciliation.job.js");
     // Connect to MongoDB
     await connectDB();
 
@@ -20,6 +21,7 @@ const startServer = async () => {
 
       // start background jobs
       startSubscriptionExpiryJob();
+      startPaymentReconciliationJob();
     });
   } catch (error) {
     console.error("Failed to start server:", error);

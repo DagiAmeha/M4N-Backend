@@ -11,21 +11,21 @@ export class SermonService {
     return CategoryModel.find().sort({ name: 1 });
   }
 
-  static async getAllSermons(userId?: string) {
+  static async getAllSermons(userId?: string, isAdmin = false) {
     const sermons = await SermonModel.find().sort({ date: -1 });
-    const entitled = userId ? await hasActiveSubscription(userId) : false;
+    const entitled = isAdmin || (userId ? await hasActiveSubscription(userId) : false);
     return sermons.map((sermon) => ({
       ...sermon.toObject(),
       audio_file: sermon.is_premium && !entitled ? null : sermon.audio_file,
     }));
   }
 
-  static async getAllSermonsInCategory(categoryId: string, userId?: string) {
+  static async getAllSermonsInCategory(categoryId: string, userId?: string, isAdmin = false) {
     const categoryObjId = new mongoose.Types.ObjectId(categoryId as string);
     const sermons = await SermonModel.find({ category: categoryObjId }).sort({
       date: -1,
     });
-    const entitled = userId ? await hasActiveSubscription(userId) : false;
+    const entitled = isAdmin || (userId ? await hasActiveSubscription(userId) : false);
     return sermons.map((sermon) => ({
       ...sermon.toObject(),
       audio_file: sermon.is_premium && !entitled ? null : sermon.audio_file,
@@ -154,6 +154,7 @@ export class SermonService {
     if (!sermon) throw new Error("Sermon not found");
 
     // update fields
+    const titleChanged = Boolean(input.title && input.title !== sermon.title);
     if (input.title) sermon.title = input.title;
     if (input.pastor_name) sermon.pastor_name = input.pastor_name;
     if (input.date) sermon.date = new Date(input.date);
@@ -163,7 +164,7 @@ export class SermonService {
     if (files?.audio_file) sermon.audio_file = files.audio_file;
 
     // update slug if title changes
-    if (input.title && input.title !== sermon.title) {
+    if (titleChanged) {
       const base = slugifyFn(input.title, { lower: true, strict: true });
       let slug = base;
       let counter = 0;

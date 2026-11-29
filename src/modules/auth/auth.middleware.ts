@@ -10,6 +10,7 @@ declare global {
     interface Request {
       userId?: string;
       userRole?: "user" | "admin";
+      emailVerified?: boolean;
     }
   }
 }
@@ -46,6 +47,7 @@ export const authMiddleware = async (
 		// Try Firebase ID token
 		const decodedToken = await admin.auth().verifyIdToken(token);
 		req.userId = decodedToken.uid;
+		req.emailVerified = decodedToken.email_verified === true;
 		next();
 	} catch (error) {
 		res.status(401).json({
@@ -77,7 +79,7 @@ export const adminMiddleware = async (
 		const firebaseUser = await admin.auth().getUser(userId);
 		const { UserService } = await import("../users/user.service.js");
 		const dbUser = await UserService.findByFirebaseId(firebaseUser.uid);
-		if (!dbUser || !dbUser.is_admin) {
+		if (!dbUser || (dbUser.role !== "admin" && !dbUser.is_admin)) {
 			res.status(403).json({
 				success: false,
 				message: "Forbidden: Admin access required",

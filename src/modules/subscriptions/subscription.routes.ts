@@ -3,6 +3,7 @@ import {
   getPlansController,
   mySubscriptionController,
   cancelSubscriptionController,
+  getAllSubscriptionsController,
 } from "./subscription.controller.js";
 import { initializeSubscriptionPaymentController } from "../payments/payment.controller.js";
 import { authMiddleware } from "../auth/auth.middleware.js";
@@ -21,6 +22,7 @@ const router = Router();
  */
 
 router.get("/plans", authMiddleware, getPlansController);
+router.get("/all", authMiddleware, adminOnly, getAllSubscriptionsController);
 router.post(
   "/:planId/initiate",
   authMiddleware,

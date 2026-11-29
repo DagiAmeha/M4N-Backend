@@ -4,13 +4,38 @@ import { randomUUID } from "node:crypto";
 import { authMiddleware } from "../auth/auth.middleware.js";
 import { User } from "../users/user.model.js";
 import Donation from "./donation.model.js";
-import { paymentResultUrl } from "../payments/payment-result.js";
+import { adminOnly } from "../../middlewares/admin.middleware.js";
+import { paymentResultUrl, PaymentPendingError } from "../payments/payment-result.js";
+import { PaymentVerificationError, verifyChapaTransaction } from "../payments/chapa-verification.js";
 
 const router = Router();
 
+router.get("/all", authMiddleware, adminOnly, async (req, res) => {
+  try {
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
+    const [records, total] = await Promise.all([
+      Donation.find().sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+      Donation.countDocuments(),
+    ]);
+    const users = await User.find({ firebaseUid: { $in: records.map((r) => r.userId) } })
+      .select("firebaseUid username email").lean();
+    const byUid = new Map(users.map((user) => [user.firebaseUid, user]));
+    res.json({
+      success: true, data: records.map((record) => ({
+        ...record, user: byUid.get(record.userId) ?? null,
+      })), pagination: { total, page, limit, pages: Math.ceil(total / limit) }
+    });
+  } catch {
+    res.status(500).json({ success: false, message: "Failed to load donations" });
+  }
+});
+
 router.post("/initialize", authMiddleware, async (req, res) => {
-  const amount = Number(req.body?.amount);
-  if (!Number.isFinite(amount) || amount < 1 || Math.abs(Math.round(amount * 100) - amount * 100) > 1e-6) {
+  const input = req.body?.amount;
+  const amount = typeof input === "number" || typeof input === "string" ? Number(input) : NaN;
+  const cents = Math.round(amount * 100);
+  if (!Number.isSafeInteger(cents) || amount < 1 || Math.abs(cents - amount * 100) > 1e-6) {
     return res.status(400).json({ message: "Enter a valid donation amount" });
   }
   const key = process.env.CHAPA_SECRET || process.env.CHAPA_TEST_SECRET_KEY;
@@ -22,7 +47,7 @@ router.post("/initialize", authMiddleware, async (req, res) => {
     const user = await User.findOne({ firebaseUid: req.userId });
     if (!user) return res.status(404).json({ message: "Account profile not found" });
     const names = user.username.trim().split(/\s+/);
-    const txRef = `church-donation-${randomUUID()}`;
+    const txRef = `church-don-${randomUUID().replace(/-/g, "").slice(0, 24)}`;
     const response = await axios.post<{ data?: { checkout_url?: string } }>(
       "https://api.chapa.co/v1/transaction/initialize",
       {
@@ -32,7 +57,7 @@ router.post("/initialize", authMiddleware, async (req, res) => {
         callback_url: `${baseUrl.replace(/\/$/, "")}/api/donations/verify/${txRef}`,
         return_url: `${baseUrl.replace(/\/$/, "")}/api/donations/verify/${txRef}`,
       },
-      { headers: { Authorization: `Bearer ${key}` } },
+      { headers: { Authorization: `Bearer ${key}` }, timeout: 15_000 },
     );
     const checkoutUrl = response.data?.data?.checkout_url;
     if (!checkoutUrl) throw new Error("Chapa returned no checkout URL");
@@ -42,42 +67,52 @@ router.post("/initialize", authMiddleware, async (req, res) => {
     });
     return res.json({ checkoutUrl });
   } catch (error) {
-    console.error("Donation checkout failed:", error);
+    const err = error as { response?: { data?: unknown }; message?: string };
+    console.error(
+      "Donation checkout failed:",
+      err?.response?.data ?? err?.message ?? error,
+    );
     return res.status(502).json({ message: "Unable to start donation checkout" });
   }
 });
 
+export async function verifyDonationPayment(reference: string) {
+  const donation = await Donation.findOne({ paymentRef: reference });
+  if (!donation) throw new Error("Donation not found");
+  if (donation.status === "completed") return true;
+
+  const paid = await verifyChapaTransaction(reference, donation.amount, donation.currency);
+  const unsettled = { _id: donation._id, status: { $in: ["pending", "failed", "abandoned"] as const } };
+  if (!paid) {
+    await Donation.updateOne(unsettled, { status: "failed" });
+    return Boolean(await Donation.exists({ _id: donation._id, status: "completed" }));
+  }
+
+  await Donation.db.transaction(async (session) => {
+    const updated = await Donation.updateOne(unsettled, {
+      status: "completed", paidAt: new Date(),
+    }, { session });
+    if (updated.modifiedCount) {
+      await User.updateOne({ firebaseUid: donation.userId }, {
+        $inc: { total_donations: donation.amount },
+      }, { session });
+    }
+  });
+  return true;
+}
+
 router.get("/verify/:txRef", async (req, res) => {
-  const resultUrl = (status: "success" | "pending" | "failed") => paymentResultUrl(status, "donation", req.params.txRef);
-  const key = process.env.CHAPA_SECRET || process.env.CHAPA_TEST_SECRET_KEY;
-  if (!key) return res.status(503).json({ message: "Payment service is not configured" });
+  const reference = req.params.txRef;
+  const resultUrl = (status: "success" | "pending" | "failed") => paymentResultUrl(status, "donation", reference);
   try {
-    const donation = await Donation.findOne({ paymentRef: req.params.txRef });
-    if (!donation) return res.status(404).json({ message: "Donation not found" });
-    if (donation.status === "completed") return res.redirect(resultUrl("success"));
-    const response = await axios.get<{ data?: { status?: string; amount?: string | number; currency?: string } }>(
-      `https://api.chapa.co/v1/transaction/verify/${encodeURIComponent(req.params.txRef)}`,
-      { headers: { Authorization: `Bearer ${key}` } },
-    );
-    const verified = response.data?.data;
-    if (Number(verified?.amount) !== donation.amount ||
-        (verified?.currency && verified.currency !== donation.currency)) {
-      throw new Error("Donation amount or currency mismatch");
-    }
-    if (verified?.status !== "success") {
-      return res.redirect(resultUrl(verified?.status === "failed" || verified?.status === "cancelled" ? "failed" : "pending"));
-    }
-    const updated = await Donation.findOneAndUpdate(
-      { _id: donation._id, status: "pending" },
-      { $set: { status: "completed", paidAt: new Date() } },
-    );
-    if (updated) {
-      await User.updateOne({ firebaseUid: donation.userId }, { $inc: { total_donations: donation.amount } });
-    }
-    return res.redirect(resultUrl("success"));
+    const paid = await verifyDonationPayment(reference);
+    return res.redirect(resultUrl(paid ? "success" : "failed"));
   } catch (error) {
-    console.error("Donation verification failed:", error);
-    return res.redirect(resultUrl("failed"));
+    if (error instanceof Error && error.message === "Donation not found") {
+      return res.status(404).json({ message: error.message });
+    }
+    if (!(error instanceof PaymentPendingError)) console.error("Donation verification failed:", error);
+    return res.redirect(resultUrl(error instanceof PaymentVerificationError ? "failed" : "pending"));
   }
 });
 

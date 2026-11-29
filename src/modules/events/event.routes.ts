@@ -2,6 +2,7 @@ import { Router } from "express";
 import { EventController } from "./event.controller.js";
 import { authMiddleware, adminMiddleware } from "../auth/auth.middleware.js";
 import { upload } from "../../middlewares/upload.js";
+import { adminOnly } from "../../middlewares/admin.middleware.js";
 
 const router = Router();
 
@@ -10,6 +11,8 @@ router.get("/", EventController.getAllEvents);
 
 // GET /api/events/my-events => Registrations for the signed-in user
 router.get("/my-events", authMiddleware, EventController.getMyEvents);
+
+router.get("/:id/registrations", authMiddleware, adminOnly, EventController.getRegistrations);
 
 // GET /api/events/:id => Specific Event with ID
 router.get("/:id", EventController.getEventById);

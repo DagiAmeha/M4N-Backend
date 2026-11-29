@@ -4,6 +4,9 @@ import { UserService } from "../users/user.service.js";
 import { RegisterInput, UpdateProfileInput } from "../users/user.types.js";
 import { uploadedMediaUrl } from "../../middlewares/upload.js";
 import admin from "../../config/firebase.js";
+import { EventService } from "../events/event.service.js";
+import Donation from "../donations/donation.model.js";
+import { hasActiveSubscription } from "../subscriptions/subscription.service.js";
 
 export class AuthController {
   /**
@@ -173,14 +176,22 @@ export class AuthController {
   static async getStats(req: Request, res: Response): Promise<void> {
     try {
       const userId = req.userId!;
-      const user = await AuthService.getProfile(userId);
+      await AuthService.getProfile(userId);
+      const [donations, registrations, isPremium] = await Promise.all([
+        Donation.aggregate<{ total: number }>([
+          { $match: { userId, status: "completed" } },
+          { $group: { _id: null, total: { $sum: "$amount" } } },
+        ]),
+        EventService.getMyEvents(userId),
+        hasActiveSubscription(userId),
+      ]);
 
       res.status(200).json({
         success: true,
         data: {
-          total_donations: user.total_donations,
-          is_premium: user.is_premium,
-          events_registered: 0,
+          total_donations: donations[0]?.total ?? 0,
+          is_premium: isPremium,
+          events_registered: registrations.length,
         },
       });
     } catch (error) {

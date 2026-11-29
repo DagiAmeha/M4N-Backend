@@ -1,0 +1,45 @@
+import axios from "axios";
+import { PaymentPendingError } from "./payment-result.js";
+
+interface ChapaTransaction {
+  status?: string;
+  amount?: number | string;
+  currency?: string;
+  tx_ref?: string;
+  mode?: string;
+}
+
+export class CheckoutUnpaidError extends PaymentPendingError {}
+export class PaymentVerificationError extends Error {}
+
+export async function verifyChapaTransaction(reference: string, amount: number, currency: string) {
+  const key = process.env.CHAPA_SECRET || process.env.CHAPA_TEST_SECRET_KEY;
+  if (!key) throw new PaymentPendingError("Payment verification is unavailable");
+
+  let payment: ChapaTransaction | undefined;
+  try {
+    const response = await axios.get<{ data?: ChapaTransaction }>(
+      `https://api.chapa.co/v1/transaction/verify/${encodeURIComponent(reference)}`,
+      { headers: { Authorization: `Bearer ${key}` }, timeout: 10_000 },
+    );
+    payment = response.data?.data;
+  } catch (error) {
+    // Chapa can return 404 for an unpaid checkout as well as an unknown reference.
+    const response = (error as { response?: { status?: number; data?: { message?: string } } })?.response;
+    if (response?.status === 404 &&
+        /^payment not paid yet\.?$/i.test(String(response.data?.message ?? "").trim())) {
+      throw new CheckoutUnpaidError("Checkout has not been paid");
+    }
+    throw new PaymentPendingError("Payment is awaiting confirmation");
+  }
+
+  if (!payment || !["success", "failed", "cancelled"].includes(payment.status ?? "")) {
+    throw new PaymentPendingError("Payment is awaiting confirmation");
+  }
+  const mode = key.startsWith("CHASECK_TEST-") ? "test" : key.startsWith("CHASECK_LIVE-") ? "live" : undefined;
+  if (payment.tx_ref !== reference || payment.currency !== currency ||
+      Number(payment.amount) !== amount || (mode && payment.mode !== mode)) {
+    throw new PaymentVerificationError("Chapa transaction details do not match the payment");
+  }
+  return payment.status === "success";
+}

@@ -80,7 +80,7 @@ If SSL/HTTPS returns a directory listing, a static 404, or another site, the sub
 
 ## 8. Connect dashboard, mobile, and checkout
 
-Set the dashboard API base to `https://YOUR_API_DOMAIN/api`. Rebuild Flutter web/mobile using `--dart-define=API_BASE_URL=https://YOUR_API_DOMAIN/api`. Deploy the new Flutter web build so its `/#/payment-result` route exists. For embedded donation checkout on a custom return origin, also build with `--dart-define=PAYMENT_RETURN_URL=https://YOUR_WEB_DOMAIN/#/payment-result`.
+Set the dashboard's `VITE_API_BASE_URL` to `https://YOUR_API_DOMAIN`. Rebuild Flutter web/mobile using `--dart-define=API_BASE_URL=https://YOUR_API_DOMAIN/api`. Deploy the new Flutter web build so its `/#/payment-result` route exists. For embedded donation checkout on a custom return origin, also build with `--dart-define=PAYMENT_RETURN_URL=https://YOUR_WEB_DOMAIN/#/payment-result`.
 
 Register a normal user, verify the email, sign in, and check profile loading. Promote a trusted existing account in MongoDB by setting both `role: "admin"` and `is_admin: true`; public registration cannot assign admin or premium privileges.
 
@@ -92,8 +92,8 @@ Each uploaded file is limited to 100 MB. Ask Yegara to allow at least that reque
 
 Back up both MongoDB and `church-data/uploads`. Keep the data directory when replacing application code. Existing external image/audio URLs in MongoDB remain external until you upload replacement files in the dashboard. Private books that used the removed provider must be uploaded again; the API returns a clear message instead of attempting old signed downloads. Existing manually uploaded cPanel files still need their URL associated with the content record.
 
-Passenger can suspend an idle app, so its in-process midnight job is not guaranteed to run on shared hosting. Paid-content access also checks subscription expiry dates during requests. Use a host-managed scheduled job if you require exact midnight housekeeping.
+Passenger can suspend an idle app, so subscription expiry and payment reconciliation run only while the Node process is active. Payment callbacks still verify transactions when Passenger starts the app to serve the callback. Paid-content access also checks subscription expiry dates during requests.
 
-For later updates, rebuild locally with `npm ci`, `npm test -- --runInBand`, and `npm run build`, upload the new `dist` and dependency manifests, run `npm ci --omit=dev` if dependencies changed, then restart. Preserve `.env`, `serviceAccountKey.json`, and uploads.
+For an existing deployment, extract the new archive into the current Node application root, replacing the startup file, dependency manifests, and compiled code. Preserve the server's `.env`, `serviceAccountKey.json`, and upload directory. Run `npm ci --omit=dev` if dependencies changed, then restart in cPanel and check `/health` and `/ready`. Event registrations and payment settlement use MongoDB transactions, which require a replica set or sharded cluster such as MongoDB Atlas.
 
 References: [cPanel Node deployment](https://docs.cpanel.net/knowledge-base/web-services/how-to-install-a-node.js-application/), [CloudLinux Node Selector and ES module wrapper](https://docs.cloudlinux.com/cloudlinuxos/cloudlinux_os_components/#node-js-selector).

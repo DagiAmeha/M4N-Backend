@@ -3,9 +3,21 @@ import { EventService } from "./event.service.js";
 import { CreateEventInput, UpdateEventInput } from "./event.types.js";
 import { EventValidator } from "./event.validation.js";
 import { uploadedMediaUrl } from "../../middlewares/upload.js";
+import { EventRegistration } from "./event.registration.model.js";
+import { User } from "../users/user.model.js";
+import mongoose from "mongoose";
 
 const eventInput = (req: Request): Record<string, any> => {
-    const input = { ...req.body };
+    const input: Record<string, any> = {};
+    for (const field of ["title", "description", "date_time", "location", "cover_image", "allows_registration", "is_full", "capacity"]) {
+        if (Object.prototype.hasOwnProperty.call(req.body ?? {}, field)) input[field] = req.body[field];
+    }
+    for (const field of ["title", "description", "location"]) {
+        if (typeof input[field] === "string") input[field] = input[field].trim();
+    }
+    if (typeof input.capacity === "string") {
+        input.capacity = input.capacity === "" ? null : Number(input.capacity);
+    }
     if (req.file) input.cover_image = uploadedMediaUrl(req.file, req);
     if (input.allows_registration === "true") input.allows_registration = true;
     if (input.allows_registration === "false") input.allows_registration = false;
@@ -15,6 +27,26 @@ const eventInput = (req: Request): Record<string, any> => {
 };
 
 export class EventController {
+    static async getRegistrations(req: Request<{ id: string }>, res: Response): Promise<void> {
+        try {
+            const event = await EventService.getEventById(req.params.id);
+            if (!event) {
+                res.status(404).json({ success: false, message: "Event not found" });
+                return;
+            }
+            const registrations = await EventRegistration.find({ event_id: event._id }).sort({ createdAt: -1 }).lean();
+            const users = await User.find({ firebaseUid: { $in: registrations.map((r) => r.user_id) } })
+                .select("firebaseUid username email phone_number profile_image").lean();
+            const byUid = new Map(users.map((user) => [user.firebaseUid, user]));
+            res.json({ success: true, data: registrations.map((registration) => ({
+                _id: String(registration._id),
+                registeredAt: registration.createdAt,
+                user: byUid.get(registration.user_id) ?? { username: "Deleted user" },
+            })) });
+        } catch {
+            res.status(400).json({ success: false, message: "Failed to load registrations" });
+        }
+    }
     static async getMyEvents(req: Request, res: Response): Promise<void> {
         try {
             const registrations = await EventService.getMyEvents(req.userId!);
@@ -78,7 +110,7 @@ export class EventController {
                 res.status(404).json({ success: false, message: "Event not found" });
                 return;
             }
-            res.status(200).json({ success: true, data: event });
+            res.status(200).json({ success: true, data: await EventService.eventWithRegistrationCount(event) });
         } catch (error) {
             res.status(400).json({ success: false, message: "Invalid event ID format" });
         }
@@ -130,7 +162,7 @@ export class EventController {
                 res.status(404).json({ success: false, message: "Event not found" });
                 return;
             }
-            res.status(200).json({ success: true, data: event });
+            res.status(200).json({ success: true, data: await EventService.eventWithRegistrationCount(event) });
         } catch (error) {
             res.status(400).json({ success: false, message: "Failed to update event" });
         }
@@ -163,12 +195,21 @@ export class EventController {
                 return;
             }
 
+            if (!mongoose.isObjectIdOrHexString(req.params.id)) {
+                res.status(400).json({ success: false, message: "Invalid event ID format" });
+                return;
+            }
+            if (!req.emailVerified) {
+                res.status(403).json({ success: false, message: "Verify your email before registering" });
+                return;
+            }
             const event = await EventService.registerForEvent(req.params.id, userId);
             res.status(200).json({
                 success: true,
                 message: "Successfully registered",
                 data: {
-                    registration_count: event?.registration_count
+                    registration_count: event.registration_count,
+                    is_full: event.is_full
                 }
             });
         } catch (error) {
@@ -184,9 +225,9 @@ export class EventController {
                 res.status(409).json({ success: false, message: error.message });
                 return;
             }
-            res.status(400).json({
+            res.status(500).json({
                 success: false,
-                message: error instanceof Error ? error.message : "Registration failed",
+                message: "Registration failed",
             });
         }
     }
@@ -202,12 +243,17 @@ export class EventController {
                 return;
             }
 
+            if (!mongoose.isObjectIdOrHexString(req.params.id)) {
+                res.status(400).json({ success: false, message: "Invalid event ID format" });
+                return;
+            }
             const event = await EventService.unregisterFromEvent(req.params.id, userId);
             res.status(200).json({
                 success: true,
                 message: "Successfully unregistered",
                 data: {
-                    registration_count: event?.registration_count
+                    registration_count: event.registration_count,
+                    is_full: event.is_full
                 }
             });
         } catch (error) {
@@ -219,9 +265,9 @@ export class EventController {
                 res.status(409).json({ success: false, message: error.message });
                 return;
             }
-            res.status(400).json({
+            res.status(500).json({
                 success: false,
-                message: error instanceof Error ? error.message : "Unregistration failed",
+                message: "Unregistration failed",
             });
         }
     }
