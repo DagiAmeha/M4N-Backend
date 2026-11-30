@@ -39,7 +39,7 @@ Save. The CommonJS wrapper loads the compiled ES module server. No PM2 or separa
 Copy `.env.example` to `.env` inside `church-backend`, then replace every placeholder. Keep the file private (permissions 600 if supported).
 
 - `BASE_URL`: exact HTTPS API origin, no `/api` and no trailing slash.
-- `PAYMENT_RETURN_URL`: the domain hosting the rebuilt Flutter site, for example `https://YOUR_WEB_DOMAIN/#/payment-result`. To use the backend's standalone result screen, use `https://YOUR_API_DOMAIN/payment-result` instead; its account button expects the Flutter website on the same origin.
+- `PAYMENT_RETURN_URL`: use `https://mfni.church/portal/#/payment-result` once the Flutter web build is live at `/portal/`. Chapa's callback and browser return go through the API verifier before the browser reaches this page.
 - `CORS_ORIGINS`: exact website and dashboard origins, separated by commas, without trailing slashes. Include both www and non-www origins only if both are used. Native mobile requests need no origin entry.
 - `MONGODB_URI`: actual MongoDB database URI, including the database name. URL-encode special characters in its username/password. A cPanel MySQL database cannot replace MongoDB.
 - `JWT_SECRET`: generate a new random secret locally using `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`. Paste its output here. Keep the same secret across restarts; rotating it invalidates dashboard JWTs and book links. Any dashboard service that signs backend JWTs must use the same secret.
@@ -81,6 +81,10 @@ If SSL/HTTPS returns a directory listing, a static 404, or another site, the sub
 ## 8. Connect dashboard, mobile, and checkout
 
 Set the dashboard's `VITE_API_BASE_URL` to `https://YOUR_API_DOMAIN`. Rebuild Flutter web/mobile using `--dart-define=API_BASE_URL=https://YOUR_API_DOMAIN/api`. Deploy the new Flutter web build so its `/#/payment-result` route exists. For embedded donation checkout on a custom return origin, also build with `--dart-define=PAYMENT_RETURN_URL=https://YOUR_WEB_DOMAIN/#/payment-result`.
+
+For Mission For Nation, build Flutter web with `--base-href /portal/` and upload the build into the `mfni.church/portal/` directory. The receipt's **Open in app** button links to `https://app.mfni.church/payment-complete`. If the browser handles that link, the API serves a page with a link back to the web portal.
+
+Set `ANDROID_APP_PACKAGE` to the installed app's package name and `ANDROID_APP_SHA256_FINGERPRINTS` to the colon-delimited signing-certificate SHA-256 fingerprint from the distributed app. For Play builds use the Play app-signing certificate. Separate multiple fingerprints with commas. Set `IOS_ASSOCIATED_APP_ID` to the App ID prefix and bundle identifier from the signed iOS app. Verify that `https://app.mfni.church/.well-known/assetlinks.json` and `https://app.mfni.church/.well-known/apple-app-site-association` serve JSON directly over HTTPS. If the hosting layer intercepts either path, serve the matching JSON directly from the API subdomain's document root with no redirects.
 
 Register a normal user, verify the email, sign in, and check profile loading. Promote a trusted existing account in MongoDB by setting both `role: "admin"` and `is_admin: true`; public registration cannot assign admin or premium privileges.
 

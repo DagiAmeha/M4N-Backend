@@ -17,6 +17,11 @@ import dashboardRoutes from "./modules/dashboard/dashboard.routes.js";
 import liveRoutes from "./modules/live/live.routes.js";
 import { publicUploadDir } from "./middlewares/upload.js";
 import { paymentResultHtml } from "./modules/payments/payment-result.js";
+import {
+  androidAppAssociation,
+  appleAppAssociation,
+  paymentAppFallbackHtml,
+} from "./modules/payments/payment-app-link.js";
 
 const app = express();
 app.set("trust proxy", 1);
@@ -60,6 +65,23 @@ app.get("/ready", (_req, res) => {
 app.get("/payment-result", (req, res) => {
   res.set("Cache-Control", "no-store");
   res.type("html").send(paymentResultHtml(req.query.status));
+});
+
+app.get("/payment-complete", (req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.type("html").send(paymentAppFallbackHtml(req.query.type));
+});
+
+app.get("/.well-known/assetlinks.json", (_req, res) => {
+  const association = androidAppAssociation(process.env);
+  if (association === null) return res.sendStatus(404);
+  res.json(association);
+});
+
+app.get("/.well-known/apple-app-site-association", (_req, res) => {
+  const association = appleAppAssociation(process.env);
+  if (association === null) return res.sendStatus(404);
+  res.json(association);
 });
 
 app.use("/api/live", liveRoutes);

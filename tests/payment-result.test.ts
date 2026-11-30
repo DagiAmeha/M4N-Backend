@@ -1,5 +1,6 @@
 import { describe, expect, it, afterEach } from '@jest/globals';
 import { paymentResultHtml, paymentResultUrl } from '../src/modules/payments/payment-result.js';
+import { androidAppAssociation, appleAppAssociation, paymentAppFallbackHtml } from '../src/modules/payments/payment-app-link.js';
 
 const original = process.env.PAYMENT_RETURN_URL;
 afterEach(() => {
@@ -28,5 +29,26 @@ describe('payment return pages', () => {
     expect(paymentResultHtml('pending')).toContain('Payment awaiting confirmation');
     expect(paymentResultHtml('<script>alert(1)</script>')).not.toContain('<script>');
     expect(paymentResultHtml(undefined)).toContain('Payment awaiting confirmation');
+  });
+
+  it('associates signed apps and restricts iOS to the payment handoff path', () => {
+    const fingerprint = Array(32).fill('A3').join(':');
+    expect(androidAppAssociation({
+      ANDROID_APP_PACKAGE: 'com.example.app',
+      ANDROID_APP_SHA256_FINGERPRINTS: fingerprint,
+    })?.[0]?.target).toMatchObject({
+      package_name: 'com.example.app',
+      sha256_cert_fingerprints: [fingerprint],
+    });
+    expect(androidAppAssociation({ ANDROID_APP_PACKAGE: 'com.example.app', ANDROID_APP_SHA256_FINGERPRINTS: 'invalid' })).toBeNull();
+    expect(appleAppAssociation({ IOS_ASSOCIATED_APP_ID: 'A1B2C3D4E5.com.example.app' }))
+      .toEqual({ applinks: { details: [{ appIDs: ['A1B2C3D4E5.com.example.app'], components: [{ '/': '/payment-complete' }] }] } });
+    expect(appleAppAssociation({})).toBeNull();
+  });
+
+  it('offers website access when the app does not open', () => {
+    expect(paymentAppFallbackHtml('book')).toContain('https://mfni.church/portal/#/store?library=1');
+    expect(paymentAppFallbackHtml('subscription')).toContain('https://mfni.church/portal/#/subscriptions');
+    expect(paymentAppFallbackHtml('<script>')).not.toContain('<script>');
   });
 });
