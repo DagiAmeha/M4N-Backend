@@ -6,6 +6,8 @@ const planSchema = new Schema<ISubscriptionPlan>(
     name: {
       type: String,
       required: true,
+      trim: true,
+      maxlength: 80,
     },
 
     slug: {
@@ -18,6 +20,7 @@ const planSchema = new Schema<ISubscriptionPlan>(
     price: {
       type: Number,
       required: true,
+      min: 0.01,
     },
 
     currency: {
@@ -28,9 +31,18 @@ const planSchema = new Schema<ISubscriptionPlan>(
     durationDays: {
       type: Number,
       required: true,
+      min: 1,
+      validate: {
+        validator: Number.isSafeInteger,
+        message: "Duration must be a whole number",
+      },
     },
 
-    description: String,
+    description: {
+      type: String,
+      trim: true,
+      maxlength: 500,
+    },
 
     status: {
       type: String,

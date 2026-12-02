@@ -17,5 +17,6 @@ router.get("/stats", authMiddleware, AuthController.getStats);
 
 // Admin routes
 router.get("/users", authMiddleware, adminOnly, AuthController.getAllUsers);
+router.delete("/users/:userId", authMiddleware, adminOnly, AuthController.deleteUser);
 
 export default router;

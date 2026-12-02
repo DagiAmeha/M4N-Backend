@@ -9,7 +9,7 @@ const directory = mkdtempSync(path.join(tmpdir(), "church-upload-test-"));
 process.env.UPLOAD_DIR = directory;
 process.env.UPLOAD_PUBLIC_URL = "https://media.example.test/uploads";
 
-const { upload, uploadedMediaUrl, uploadedBookFileRef, privateBookFilePath, publicUploadDir } =
+const { upload, uploadedMediaUrl, uploadedBookFileRef, uploadedSermonAudioRef, localSermonAudioPath, privateBookFilePath, publicUploadDir } =
   await import("../src/middlewares/upload.js");
 
 const app = express();
@@ -18,7 +18,7 @@ app.post("/image", upload.single("cover_image"), (req, res) => {
   res.json({ url: uploadedMediaUrl(req.file!, req), diskPath: req.file!.path });
 });
 app.post("/audio", upload.single("audio_file"), (req, res) => {
-  res.json({ url: uploadedMediaUrl(req.file!, req), diskPath: req.file!.path });
+  res.json({ reference: uploadedSermonAudioRef(req.file!) });
 });
 app.post("/book", upload.single("file"), (req, res) => {
   res.json({ reference: uploadedBookFileRef(req.file!) });
@@ -31,7 +31,7 @@ afterAll(() => {
 });
 
 describe("local cPanel upload storage", () => {
-  it("writes images and audio to public disk and returns usable URLs", async () => {
+  it("writes images to public disk and audio to private disk", async () => {
     const image = await request(app).post("/image")
       .attach("cover_image", Buffer.from("image bytes"), "cover.png");
     expect(image.status).toBe(200);
@@ -41,13 +41,10 @@ describe("local cPanel upload storage", () => {
     const audio = await request(app).post("/audio")
       .attach("audio_file", Buffer.from("audio bytes"), "teaching.mp3");
     expect(audio.status).toBe(200);
-    expect(audio.body.url).toMatch(/^https:\/\/media\.example\.test\/uploads\/sermons\/audio\/.*\.mp3$/);
-    expect(readFileSync(audio.body.diskPath).toString()).toBe("audio bytes");
-
-    const publicPath = new URL(audio.body.url).pathname;
-    const served = await request(app).get(publicPath);
-    expect(served.status).toBe(200);
-    expect(served.body.toString()).toBe("audio bytes");
+    expect(audio.body.reference).toMatch(/^private:sermons\/audio\/.*\.mp3$/);
+    expect(readFileSync(localSermonAudioPath(audio.body.reference, "http://localhost")!).toString()).toBe("audio bytes");
+    const served = await request(app).get(`/uploads/${audio.body.reference.slice(8)}`);
+    expect(served.status).toBe(404);
   });
 
   it("keeps book PDFs outside the public media route", async () => {

@@ -4,9 +4,58 @@ import {
   getUserActiveSubscription,
   cancelSubscription,
   createPlan,
+  updatePlan,
+  archivePlan,
+  type AdminPlanInput,
 } from "./subscription.service.js";
 import Subscription from "./subscription.model.js";
 import { User } from "../users/user.model.js";
+import { isObjectIdOrHexString } from "mongoose";
+
+type PlanPayloadResult =
+  | { ok: true; value: AdminPlanInput }
+  | { ok: false; message: string };
+
+const parsePlanPayload = (body: unknown): PlanPayloadResult => {
+  const input = typeof body === "object" && body !== null
+    ? body as Record<string, unknown>
+    : {};
+  const name = typeof input.name === "string" ? input.name.trim() : "";
+  const description = input.description === undefined || input.description === null
+    ? ""
+    : typeof input.description === "string" ? input.description.trim() : null;
+  const price = typeof input.price === "number"
+    ? input.price
+    : typeof input.price === "string" && input.price.trim() ? Number(input.price) : NaN;
+  const durationDays = typeof input.durationDays === "number"
+    ? input.durationDays
+    : typeof input.durationDays === "string" && input.durationDays.trim()
+      ? Number(input.durationDays)
+      : NaN;
+
+  if (!name) return { ok: false, message: "Enter a plan name." };
+  if (name.length > 80) return { ok: false, message: "Plan name must be 80 characters or less." };
+  if (!Number.isFinite(price) || price <= 0) {
+    return { ok: false, message: "Enter a price above 0." };
+  }
+  if (!Number.isSafeInteger(durationDays) || durationDays <= 0) {
+    return { ok: false, message: "Enter a whole number of days." };
+  }
+  if (description === null) return { ok: false, message: "Enter a valid description." };
+  if (description.length > 500) {
+    return { ok: false, message: "Description must be 500 characters or less." };
+  }
+
+  return {
+    ok: true,
+    value: {
+      name,
+      price,
+      durationDays,
+      ...(description ? { description } : {}),
+    },
+  };
+};
 
 export const getAllSubscriptionsController = async (req: Request, res: Response) => {
   try {
@@ -31,18 +80,46 @@ export const getAllSubscriptionsController = async (req: Request, res: Response)
    ADMIN: CREATE PLAN
 ====================================================== */
 export const createPlanController = async (req: Request, res: Response) => {
-  if (!req.body.name || !req.body.price || !req.body.durationDays) {
-    return res.status(400).json({
-      success: false,
-      message: "Missing required plan fields",
-    });
+  const parsed = parsePlanPayload(req.body);
+  if (!parsed.ok) return res.status(400).json({ success: false, message: parsed.message });
+
+  try {
+    const plan = await createPlan(parsed.value);
+    res.status(201).json({ success: true, data: plan });
+  } catch {
+    res.status(500).json({ success: false, message: "Failed to create plan" });
+  }
+};
+
+export const updatePlanController = async (req: Request, res: Response) => {
+  const planId = String(req.params.planId ?? "");
+  if (!isObjectIdOrHexString(planId)) {
+    return res.status(400).json({ success: false, message: "Invalid plan ID" });
+  }
+  const parsed = parsePlanPayload(req.body);
+  if (!parsed.ok) return res.status(400).json({ success: false, message: parsed.message });
+
+  try {
+    const plan = await updatePlan(planId, parsed.value);
+    if (!plan) return res.status(404).json({ success: false, message: "Plan not found" });
+    return res.json({ success: true, message: "Plan updated", data: plan });
+  } catch {
+    return res.status(500).json({ success: false, message: "Failed to update plan" });
+  }
+};
+
+export const deletePlanController = async (req: Request, res: Response) => {
+  const planId = String(req.params.planId ?? "");
+  if (!isObjectIdOrHexString(planId)) {
+    return res.status(400).json({ success: false, message: "Invalid plan ID" });
   }
 
   try {
-    const plan = await createPlan(req.body);
-    res.status(201).json({ success: true, data: plan });
-  } catch (error: any) {
-    res.status(400).json({ success: false, message: error.message });
+    const plan = await archivePlan(planId);
+    if (!plan) return res.status(404).json({ success: false, message: "Plan not found" });
+    return res.json({ success: true, message: "Plan deleted" });
+  } catch {
+    return res.status(500).json({ success: false, message: "Failed to delete plan" });
   }
 };
 

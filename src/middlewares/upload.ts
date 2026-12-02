@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs";
 import path from "node:path";
-import type { Request } from "express";
+import type { Request, RequestHandler } from "express";
 import multer from "multer";
 
 // Keep this directory outside public_html. Express exposes only its public child.
@@ -31,7 +31,7 @@ const audioTypes: Record<string, string> = {
 const destinations: Record<string, { directory: string; types: Record<string, string> }> = {
   image: { directory: "public/sermons/categories", types: imageTypes },
   cover_image: { directory: "public/sermons/images", types: imageTypes },
-  audio_file: { directory: "public/sermons/audio", types: audioTypes },
+  audio_file: { directory: "private/sermons/audio", types: audioTypes },
   coverImage: { directory: "public/books/covers", types: imageTypes },
   file: { directory: "private/books/files", types: { "application/pdf": ".pdf" } },
   profile_image: { directory: "public/users/profiles", types: imageTypes },
@@ -95,3 +95,56 @@ export function privateBookFilePath(reference: string): string | undefined {
   if (!/^books\/files\/[0-9a-f-]+\.pdf$/.test(relative)) return undefined;
   return path.join(privateUploadDir, ...relative.split("/"));
 }
+
+const sermonAudioName = /^[a-z0-9][a-z0-9_.-]{0,160}\.(?:mp3|m4a|aac|wav|ogg|webm)$/i;
+
+export function uploadedSermonAudioRef(file: Express.Multer.File): string {
+  const name = path.basename(file.path);
+  if (!sermonAudioName.test(name) ||
+      path.dirname(file.path) !== path.join(privateUploadDir, "sermons", "audio")) {
+    throw new Error("Uploaded file is not teaching audio");
+  }
+  return `private:sermons/audio/${name}`;
+}
+
+export function localSermonAudioPath(reference: string, apiOrigin: string): string | undefined {
+  const privatePrefix = "private:sermons/audio/";
+  if (reference.startsWith(privatePrefix)) {
+    const name = reference.slice(privatePrefix.length);
+    return sermonAudioName.test(name) ? path.join(privateUploadDir, "sermons", "audio", name) : undefined;
+  }
+
+  // Previously uploaded files still exist on disk. Only trusted, local upload
+  // URLs can be resolved to those files.
+  try {
+    const url = new URL(reference);
+    const bases = [process.env.UPLOAD_PUBLIC_URL, new URL("/uploads", apiOrigin).href];
+    for (const base of bases) {
+      if (!base) continue;
+      const media = new URL(base);
+      const prefix = `${media.pathname.replace(/\/+$/, "")}/sermons/audio/`;
+      if (url.host !== media.host || !["https:", "http:"].includes(url.protocol) ||
+          url.username || url.password || !url.pathname.startsWith(prefix)) continue;
+      const name = decodeURIComponent(url.pathname.slice(prefix.length));
+      if (sermonAudioName.test(name)) return path.join(publicUploadDir, "sermons", "audio", name);
+    }
+  } catch {
+    // External or malformed references cannot resolve to private local files.
+  }
+  return undefined;
+}
+
+export const excludeLegacyTeachingAudio: RequestHandler = (req, res, next) => {
+  try {
+    const decoded = decodeURIComponent(req.path).replace(/\\/g, "/");
+    const normalized = path.posix.normalize(decoded).toLowerCase();
+    if (normalized === "/sermons/audio" || normalized.startsWith("/sermons/audio/")) {
+      res.sendStatus(404);
+      return;
+    }
+  } catch {
+    res.sendStatus(400);
+    return;
+  }
+  next();
+};

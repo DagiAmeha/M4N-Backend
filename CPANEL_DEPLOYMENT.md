@@ -46,6 +46,7 @@ Copy `.env.example` to `.env` inside `church-backend`, then replace every placeh
 - `CHAPA_SECRET`: a valid Chapa secret; use a test key first. Live status is optional.
 - `UPLOAD_DIR`: `/home/YOUR_CPANEL_USERNAME/church-data/uploads`. Create `church-data` outside `public_html`; the app creates its upload folders. The Node process must own or be able to write there. Never use permissions 777.
 - `UPLOAD_PUBLIC_URL`: `https://YOUR_API_DOMAIN/uploads`. This is an Express route, not a directory you must create in public_html.
+- `SERMON_OFFLINE_DAYS` controls how often the mobile app needs to renew a premium offline license. Defaults to 7 and accepts 1–30 days. Membership expiry always takes precedence.
 
 In Firebase Console → Project Settings → Service accounts, generate/download the Admin SDK key for the same Firebase project as Flutter. Upload it as `serviceAccountKey.json` beside `app.cjs` (permissions 600 if supported). Leave `FIREBASE_SERVICE_ACCOUNT_JSON` empty when using this file. Alternatively set that variable to the complete JSON on one line, preserving escaped `\n` in its private key.
 
@@ -94,7 +95,9 @@ Test creating/editing a category, teaching with cover/audio, event cover, testim
 
 Each uploaded file is limited to 100 MB. Ask Yegara to allow at least that request size (plus multipart overhead) and enough request time for audio uploads; Apache/LiteSpeed/ModSecurity can enforce smaller limits. Native uploads are multipart, not PHP uploads, so changing PHP settings alone may not help.
 
-Back up both MongoDB and `church-data/uploads`. Keep the data directory when replacing application code. Existing external image/audio URLs in MongoDB remain external until you upload replacement files in the dashboard. Private books that used the removed provider must be uploaded again; the API returns a clear message instead of attempting old signed downloads. Existing manually uploaded cPanel files still need their URL associated with the content record.
+Back up both MongoDB and `church-data/uploads`. Keep that data directory when replacing application code. The API now serves existing `public/sermons/audio` files through protected routes, so keep those files in place. New audio uploads go into `private/sermons/audio`. Open the dashboard after deployment and re-upload the source files for premium teachings marked **Re-upload required**. Remove old public copies from the external host if you control it.
+
+Deploy the backend before releasing the mobile Downloads feature. Test downloading a free and a premium teaching, reopening the app in airplane mode, switching accounts, and renewing an expired offline license. Verify that the old direct `/uploads/sermons/audio/…` URL is private and the signed audio route supports playback and seeking. Private books from the removed provider still require a new upload.
 
 Passenger can suspend an idle app, so subscription expiry and payment reconciliation run only while the Node process is active. Payment callbacks still verify transactions when Passenger starts the app to serve the callback. Paid-content access also checks subscription expiry dates during requests.
 

@@ -7,6 +7,8 @@ import admin from "../../config/firebase.js";
 import { EventService } from "../events/event.service.js";
 import Donation from "../donations/donation.model.js";
 import { hasActiveSubscription } from "../subscriptions/subscription.service.js";
+import { User } from "../users/user.model.js";
+import { isObjectIdOrHexString } from "mongoose";
 
 export class AuthController {
   /**
@@ -207,7 +209,6 @@ export class AuthController {
    */
   static async getAllUsers(req: Request, res: Response): Promise<void> {
     try {
-      const { User } = await import("../users/user.model.js");
       const page = Math.max(1, Number(req.query.page) || 1);
       const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
       const skip = (page - 1) * limit;
@@ -224,6 +225,52 @@ export class AuthController {
       });
     } catch {
       res.status(500).json({ success: false, message: "Failed to load users" });
+    }
+  }
+
+  /**
+   * DELETE /auth/users/:userId (admin only)
+   * Removes sign-in access and the local account while retaining financial history.
+   */
+  static async deleteUser(req: Request, res: Response): Promise<void> {
+    const userId = String(req.params.userId ?? "");
+    if (!isObjectIdOrHexString(userId)) {
+      res.status(400).json({ success: false, message: "Invalid user ID" });
+      return;
+    }
+
+    try {
+      const target = await User.findById(userId).select("firebaseUid username");
+      if (!target) {
+        res.status(404).json({ success: false, message: "User not found" });
+        return;
+      }
+      if (req.userId === target.firebaseUid || req.userId === String(target._id)) {
+        res.status(409).json({ success: false, message: "You cannot delete your own account." });
+        return;
+      }
+
+      try {
+        await admin.auth().deleteUser(target.firebaseUid);
+      } catch (error) {
+        const code = typeof error === "object" && error !== null && "code" in error
+          ? String(error.code)
+          : "";
+        if (code !== "auth/user-not-found") {
+          console.error("Failed to delete Firebase user:", code || "unknown error");
+          res.status(502).json({ success: false, message: "Failed to remove sign-in access" });
+          return;
+        }
+      }
+
+      await User.deleteOne({ _id: target._id });
+      res.json({ success: true, message: "User deleted" });
+    } catch (error) {
+      console.error(
+        "Failed to delete user:",
+        error instanceof Error ? error.message : "unknown error",
+      );
+      res.status(500).json({ success: false, message: "Failed to delete user" });
     }
   }
 }

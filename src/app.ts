@@ -15,7 +15,7 @@ import donationRoutes from "./modules/donations/donation.routes.js";
 import userRoutes from "./modules/users/user.routes.js";
 import dashboardRoutes from "./modules/dashboard/dashboard.routes.js";
 import liveRoutes from "./modules/live/live.routes.js";
-import { publicUploadDir } from "./middlewares/upload.js";
+import { excludeLegacyTeachingAudio, publicUploadDir } from "./middlewares/upload.js";
 import { paymentResultHtml } from "./modules/payments/payment-result.js";
 import {
   androidAppAssociation,
@@ -33,7 +33,7 @@ app.use(cors({ origin: (origin, callback) => {
   callback(null, !origin || allowedOrigins.includes(origin) ||
     (process.env.NODE_ENV !== "production" && allowedOrigins.length === 0));
 } }));
-app.use("/uploads", express.static(publicUploadDir, {
+app.use("/uploads", excludeLegacyTeachingAudio, express.static(publicUploadDir, {
   dotfiles: "deny",
   index: false,
   setHeaders: (res) => res.setHeader("X-Content-Type-Options", "nosniff"),

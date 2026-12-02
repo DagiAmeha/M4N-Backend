@@ -4,11 +4,13 @@ import {
   mySubscriptionController,
   cancelSubscriptionController,
   getAllSubscriptionsController,
+  createPlanController,
+  updatePlanController,
+  deletePlanController,
 } from "./subscription.controller.js";
 import { initializeSubscriptionPaymentController } from "../payments/payment.controller.js";
 import { authMiddleware } from "../auth/auth.middleware.js";
 import { adminOnly } from "../../middlewares/admin.middleware.js";
-import { createPlanController } from "./subscription.controller.js";
 
 const router = Router();
 
@@ -35,5 +37,7 @@ router.delete(
   cancelSubscriptionController,
 );
 router.post("/plans/create", authMiddleware, adminOnly, createPlanController);
+router.put("/plans/:planId", authMiddleware, adminOnly, updatePlanController);
+router.delete("/plans/:planId", authMiddleware, adminOnly, deletePlanController);
 
 export default router;

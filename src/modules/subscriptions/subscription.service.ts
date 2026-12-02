@@ -2,19 +2,26 @@ import Subscription from "./subscription.model.js";
 import { SubscriptionPlan } from "./plan.model.js";
 import { eligibleSubscriptionStatuses, SubscriptionStatus } from "./subscription.types.js";
 import slugify from "slugify";
-import { ISubscriptionPlan, PlanStatus } from "./plan.types.js";
+import { PlanStatus } from "./plan.types.js";
 import { User } from "../users/user.model.js";
 
 const slugifyFn = (slugify as any).default ? (slugify as any).default : slugify;
 
+export interface AdminPlanInput {
+  name: string;
+  price: number;
+  durationDays: number;
+  description?: string;
+}
+
 /* ======================================================
    CREATE NEW PLAN (ADMIN)
 ====================================================== */
-export const createPlan = async (planData: Partial<ISubscriptionPlan>) => {
+export const createPlan = async (planData: AdminPlanInput) => {
   const base = slugifyFn(planData.name || "plan", {
     lower: true,
     strict: true,
-  });
+  }) || "plan";
   let slug = base;
   let counter = 0;
   while (await SubscriptionPlan.exists({ slug })) {
@@ -23,6 +30,27 @@ export const createPlan = async (planData: Partial<ISubscriptionPlan>) => {
   }
   const plan = await SubscriptionPlan.create({ ...planData, slug });
   return plan;
+};
+
+export const updatePlan = async (planId: string, planData: AdminPlanInput) => {
+  const { description, ...requiredFields } = planData;
+  const update = description
+    ? { $set: { ...requiredFields, description } }
+    : { $set: requiredFields, $unset: { description: 1 } };
+
+  return SubscriptionPlan.findOneAndUpdate(
+    { _id: planId, status: PlanStatus.ACTIVE },
+    update,
+    { new: true, runValidators: true },
+  );
+};
+
+export const archivePlan = async (planId: string) => {
+  return SubscriptionPlan.findOneAndUpdate(
+    { _id: planId, status: PlanStatus.ACTIVE },
+    { status: PlanStatus.INACTIVE },
+    { new: true },
+  );
 };
 
 /* ======================================================

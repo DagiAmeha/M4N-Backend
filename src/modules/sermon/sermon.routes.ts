@@ -46,6 +46,9 @@ router.delete(
 router.get("/", authMiddleware, SermonController.getAllSermonsInCatagory);
 router.get("/all", authMiddleware, SermonController.getAllSermons);
 router.get("/admin", authMiddleware, adminOnly, SermonController.getAdminSermons);
+router.get("/:id/offline-license", authMiddleware, SermonController.offlineLicense);
+router.get("/:id/offline-file", authMiddleware, SermonController.offlineFile);
+router.get("/:id/audio", SermonController.audio);
 router.get("/:slug", authMiddleware, SermonController.getOneSermon);
 router.post(
   "/create",

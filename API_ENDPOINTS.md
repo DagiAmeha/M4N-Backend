@@ -144,12 +144,24 @@ Required query:
 
 ### `GET /api/sermons/all` (Protected)
 
-Lists teachings across categories. Premium audio URLs are omitted unless the user has an active subscription.
+Lists teachings across categories. Premium audio URLs require an active subscription. Audio hosted by this backend uses an expiring playback URL.
 
 ### `GET /api/sermons/:slug` (Protected)
 
 Fetch sermon by slug (or ObjectId fallback).
-Premium audio URLs are omitted unless the user has an active subscription.
+Premium audio URLs require an active subscription.
+
+### `GET /api/sermons/:id/offline-license` (Protected)
+
+Returns teaching metadata, the authenticated `ownerUid`, `contentVersion`, `issuedAt`, `expiresAt` and `downloadUrl`. A premium license lasts up to `SERMON_OFFLINE_DAYS` (default 7), capped at membership expiry. Free teachings have `expiresAt: null`. Renewal uses the same endpoint and can keep the existing offline copy when its `contentVersion` matches.
+
+### `GET /api/sermons/:id/offline-file?token=...` (Protected)
+
+Streams the teaching file for the same authenticated account that received the download URL. The link expires after 15 minutes, and the server rechecks premium access when it serves the file.
+
+### `GET /api/sermons/:id/audio?token=...`
+
+Streams teaching audio with an expiring playback URL issued by the teaching endpoints. Supports HTTP byte ranges and rechecks premium access for each stream request.
 
 ### `POST /api/sermons/create` (Protected + Admin)
 
@@ -161,16 +173,16 @@ Premium audio URLs are omitted unless the user has an active subscription.
 - `category` (required, category name; service resolves/creates category)
 - `is_premium` (required boolean-like field)
 - `cover_image` file (required)
-- `audio_file` file or absolute HTTP(S) URL (optional)
+- `audio_file` file (optional). External HTTP(S) URLs are supported for free teaching streams.
 
 ### `PUT /api/sermons/update/:slug` (Protected + Admin)
 
 `multipart/form-data`
 
 - Any sermon fields to update
-- Optional files: `cover_image`, `audio_file`; an absolute HTTP(S) `audio_file` URL can also be submitted as a form field.
+- Optional files: `cover_image`, `audio_file`. External HTTP(S) audio URLs are supported for free teaching streams.
 
-Multipart images and audio are saved on the backend server's filesystem under `UPLOAD_DIR/public`; the API stores absolute `/uploads/...` URLs in MongoDB. A file placed manually through cPanel File Manager still needs its public URL saved in the teaching's `audio_file` field through this update endpoint.
+Images use `UPLOAD_DIR/public`. Teaching audio uploads use `UPLOAD_DIR/private/sermons/audio`. Existing API-hosted audio in `public/sermons/audio` remains usable through the protected routes. External premium files need a new audio upload through the dashboard.
 
 ### `DELETE /api/sermons/delete/:slug` (Protected + Admin)
 
@@ -463,7 +475,7 @@ curl -X POST https://church-backend-s1rb.onrender.com/api/testimonies \
 All routes below require a Firebase ID token and an admin account.
 
 - `GET /api/auth/users?page=1&limit=20`: paginated user list.
-- `GET /api/sermons/admin?categoryId=<mongoObjectId>`: sermons with premium audio URLs for management; omit `categoryId` for all sermons.
+- `GET /api/sermons/admin?categoryId=<mongoObjectId>` returns audio availability and `audio_needs_upload` for legacy external premium audio. Omit `categoryId` for all sermons.
 - `GET /api/events/:id/registrations`: registered users and registration timestamps.
 - `GET /api/purchase/all?page=1&limit=100`: paginated book purchases with book and user details.
 - `GET /api/subscription/all?page=1&limit=100`: paginated subscriptions with plan and user details.
@@ -482,12 +494,12 @@ All routes below require a Firebase ID token and an admin account.
 
 ## cPanel file storage
 
-- Deploy this backend as the Node application serving your HTTPS API domain. Multipart uploads for teaching covers/audio, categories, events, testimonies, profile images, and book covers are written to the cPanel server's local disk. Book PDFs are stored privately on the same disk.
+- Deploy this backend as the Node application serving your HTTPS API domain. Images, teaching audio, and book PDFs are stored on the cPanel server's local disk. Teaching audio and book PDFs use private directories.
 - Set `UPLOAD_DIR` to an **absolute, writable, persistent path outside `public_html`**, for example `/home/CPANEL_USER/church-backend/uploads`. Ensure the Node process can create directories there. Do not use a temporary directory or a path erased by redeployment.
 - Set `UPLOAD_PUBLIC_URL` to the exact public prefix for media, for example `https://app.mfni.church/uploads`. The backend serves this prefix itself through `GET /uploads/...`; configure the cPanel proxy to forward that path to the Node app as well as `/api`. If `UPLOAD_PUBLIC_URL` is absent, the backend uses `BASE_URL/uploads`.
 - Ensure `BASE_URL` is the public HTTPS origin of this backend, without `/api`; it is used for signed book links and payment callbacks. Example: `https://app.mfni.church`.
 - New uploads are limited to 100 MB each. The cPanel web server or proxy may have a smaller body-size limit and must permit the intended audio size. Allowed files: JPEG/PNG/WebP/GIF/AVIF images, MP3/M4A/AAC/WAV/OGG/WebM audio, and PDF books.
-- The old external upload provider has been removed. Existing external image/audio URLs remain in MongoDB until replaced with local uploads. Legacy private book PDFs must be uploaded again. Files manually placed in cPanel still need their URL linked to a content record. Back up `UPLOAD_DIR` together with MongoDB.
+- Back up `UPLOAD_DIR` together with MongoDB. Preserve existing teaching files in `public/sermons/audio` when deploying. For premium teachings whose audio still points to an external provider, upload the source file through the dashboard.
 - Test a multipart teaching upload after deployment and open its returned `cover_image` and `audio_file` HTTPS URLs from a device. Restart the Node app after changing environment variables.
 
 ## Quick Error Reference

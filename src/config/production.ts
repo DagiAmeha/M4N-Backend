@@ -43,12 +43,15 @@ export function validateProductionEnvironment(env: NodeJS.ProcessEnv = process.e
   if (env.UPLOAD_DIR && (!path.isAbsolute(env.UPLOAD_DIR) || env.UPLOAD_DIR.split(/[\\/]/).includes("public_html"))) {
     errors.push("UPLOAD_DIR must be an absolute persistent path outside public_html");
   }
+  if (env.SERMON_OFFLINE_DAYS && !/^(?:[1-9]|[12][0-9]|30)$/.test(env.SERMON_OFFLINE_DAYS)) {
+    errors.push("SERMON_OFFLINE_DAYS must be a whole number from 1 to 30");
+  }
   if (errors.length) throw new Error(`Production configuration:\n- ${errors.join("\n- ")}`);
 }
 
 export async function prepareUploadDirectories() {
   const root = path.resolve(process.env.UPLOAD_DIR || "uploads");
-  for (const folder of ["public", "private/books/files"]) {
+  for (const folder of ["public", "private/books/files", "private/sermons/audio"]) {
     const target = path.join(root, folder);
     await mkdir(target, { recursive: true });
     await access(target, constants.R_OK | constants.W_OK);

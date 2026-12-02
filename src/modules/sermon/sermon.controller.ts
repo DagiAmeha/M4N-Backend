@@ -1,6 +1,44 @@
 import { Request, Response } from "express";
+import { stat } from "node:fs/promises";
 import { SermonService } from "./sermon.service.js";
-import { uploadedMediaUrl } from "../../middlewares/upload.js";
+import { localSermonAudioPath, uploadedMediaUrl, uploadedSermonAudioRef } from "../../middlewares/upload.js";
+import { getUserActiveSubscription, hasActiveSubscription } from "../subscriptions/subscription.service.js";
+import {
+  externalTeachingAudio, premiumOfflineExpiry, presentTeaching, teachingAudioClaims,
+  teachingAudioUrl, teachingAudioVersion,
+} from "./sermon-media.js";
+
+function apiOrigin(req: Request): string {
+  return process.env.BASE_URL || `${req.protocol}://${req.get("host")}`;
+}
+
+function mediaError(res: Response, status: number, message: string) {
+  return res.status(status).json({ success: false, message });
+}
+
+async function serveTeachingAudio(req: Request, res: Response, download: boolean) {
+  res.set("Cache-Control", "private, no-store");
+  const id = String(req.params.id);
+  const claims = teachingAudioClaims(req.query.token, id, download ? "teaching-download" : "teaching-stream");
+  if (!claims || (download && (!req.userId || req.userId !== claims.userId))) {
+    return mediaError(res, 403, "Audio permission has expired or is invalid");
+  }
+
+  const teaching = await SermonService.findTeaching(id);
+  const reference = teaching?.audio_file;
+  if (!teaching || !reference || claims.version !== teachingAudioVersion(reference)) {
+    return mediaError(res, 404, "Teaching audio is unavailable");
+  }
+  if (teaching.is_premium && !claims.admin &&
+      (!claims.userId || !await hasActiveSubscription(claims.userId))) {
+    return mediaError(res, 403, "An active membership is required for this teaching");
+  }
+  const file = localSermonAudioPath(reference, apiOrigin(req));
+  if (!file) return mediaError(res, 404, "Teaching audio is unavailable");
+
+  res.set("X-Content-Type-Options", "nosniff");
+  return res.sendFile(file, { cacheControl: false });
+}
 
 const audioUrlFromBody = (value: unknown): string | undefined => {
   if (value === undefined || value === null || value === "") return undefined;
@@ -16,9 +54,12 @@ export class SermonController {
   static async getAdminSermons(req: Request, res: Response) {
     try {
       const categoryId = typeof req.query.categoryId === "string" ? req.query.categoryId : undefined;
+      const viewer = { userId: req.userId, admin: true };
+      const origin = apiOrigin(req);
       const sermons = categoryId
-        ? await SermonService.getAllSermonsInCategory(categoryId, req.userId, true)
-        : await SermonService.getAllSermons(req.userId, true);
+        ? await SermonService.getAllSermonsInCategory(categoryId, origin, viewer)
+        : await SermonService.getAllSermons(origin, viewer);
+      res.set("Cache-Control", "private, no-store");
       res.json({ success: true, data: sermons });
     } catch {
       res.status(400).json({ success: false, message: "Failed to load sermons" });
@@ -107,7 +148,6 @@ export class SermonController {
    * POST /sermons (admin only)
    */
   static async create(req: Request, res: Response) {
-    console.log("Creating sermon with data:", req.body);
     try {
       const files = req.files as {
         cover_image?: Express.Multer.File[];
@@ -131,15 +171,16 @@ export class SermonController {
         ...req.body,
         cover_image: uploadedMediaUrl(files.cover_image[0], req),
         audio_file: files.audio_file
-          ? uploadedMediaUrl(files.audio_file[0], req)
+          ? uploadedSermonAudioRef(files.audio_file[0])
           : audioUrlFromBody(req.body.audio_file),
       };
 
-      const sermon = await SermonService.create(sermonData);
+      const origin = apiOrigin(req);
+      const sermon = await SermonService.create(sermonData, origin);
 
       res.status(201).json({
         success: true,
-        data: sermon,
+        data: presentTeaching(sermon.toObject(), origin, { userId: req.userId, admin: true }, true),
       });
     } catch (error) {
       console.error("Error creating sermon:", error);
@@ -165,8 +206,10 @@ export class SermonController {
     try {
       const sermons = await SermonService.getAllSermonsInCategory(
         categoryId,
-        req.userId,
+        apiOrigin(req),
+        { userId: req.userId },
       );
+      res.set("Cache-Control", "private, no-store");
       res.json({ success: true, data: sermons });
     } catch (error) {
       res.status(500).json({ success: false });
@@ -175,7 +218,8 @@ export class SermonController {
 
   static async getAllSermons(req: Request, res: Response) {
     try {
-      const sermons = await SermonService.getAllSermons(req.userId);
+      const sermons = await SermonService.getAllSermons(apiOrigin(req), { userId: req.userId });
+      res.set("Cache-Control", "private, no-store");
       res.json({ success: true, data: sermons });
     } catch (error) {
       res.status(500).json({ success: false, message: "Failed to fetch sermons" });
@@ -188,8 +232,9 @@ export class SermonController {
   static async getOneSermon(req: Request, res: Response) {
     try {
       const { slug } = req.params;
-      const sermon = await SermonService.getSermonById(slug, req.userId);
+      const sermon = await SermonService.getSermonById(String(slug), apiOrigin(req), { userId: req.userId });
 
+      res.set("Cache-Control", "private, no-store");
       res.json({ success: true, data: sermon });
     } catch (error) {
       res.status(403).json({
@@ -197,6 +242,58 @@ export class SermonController {
         message: error instanceof Error ? error.message : "Access denied",
       });
     }
+  }
+
+  static async offlineLicense(req: Request, res: Response) {
+    res.set("Cache-Control", "private, no-store");
+    const userId = req.userId;
+    if (!userId || req.emailVerified === false) {
+      return mediaError(res, 403, "Sign in with a verified account to download teachings");
+    }
+    const teaching = await SermonService.findTeaching(String(req.params.id));
+    const reference = teaching?.audio_file;
+    if (!teaching || !reference) return mediaError(res, 404, "Teaching audio is unavailable");
+
+    const now = new Date();
+    const subscription = teaching.is_premium ? await getUserActiveSubscription(userId) : null;
+    const expiresAt = subscription?.endDate ? premiumOfflineExpiry(now, subscription.endDate) : null;
+    if (teaching.is_premium && (!expiresAt || expiresAt <= now)) {
+      return mediaError(res, 403, "An active membership is required for this teaching");
+    }
+
+    const origin = apiOrigin(req);
+    const local = localSermonAudioPath(reference, origin);
+    const external = !local && !teaching.is_premium ? externalTeachingAudio(reference) : undefined;
+    if (!local && external?.protocol !== "https:") {
+      return mediaError(res, 409, "This teaching’s audio needs to be uploaded before it can be downloaded");
+    }
+    if (local && !await stat(local).then((file) => file.isFile(), () => false)) {
+      return mediaError(res, 404, "Teaching audio file is missing");
+    }
+
+    const { audio_file: _reference, ...metadata } = teaching.toObject();
+    const teachingId = String(teaching._id);
+    return res.json({
+      success: true,
+      data: {
+        teaching: metadata,
+        ownerUid: userId,
+        contentVersion: teachingAudioVersion(reference),
+        issuedAt: now,
+        expiresAt,
+        downloadUrl: local
+          ? teachingAudioUrl(origin, teachingId, reference, "teaching-download", { userId })
+          : external!.href,
+      },
+    });
+  }
+
+  static audio(req: Request, res: Response) {
+    return serveTeachingAudio(req, res, false);
+  }
+
+  static offlineFile(req: Request, res: Response) {
+    return serveTeachingAudio(req, res, true);
   }
 
   /**
@@ -209,19 +306,24 @@ export class SermonController {
         cover_image?: Express.Multer.File[];
         audio_file?: Express.Multer.File[];
       };
-      const filePaths: any = {};
+      const filePaths: { cover_image?: string; audio_file?: string } = {};
       if (files?.cover_image) filePaths.cover_image = uploadedMediaUrl(files.cover_image[0], req);
       if (files?.audio_file) {
-        filePaths.audio_file = uploadedMediaUrl(files.audio_file[0], req);
+        filePaths.audio_file = uploadedSermonAudioRef(files.audio_file[0]);
       } else {
         filePaths.audio_file = audioUrlFromBody(req.body.audio_file);
       }
+      const origin = apiOrigin(req);
       const updated = await SermonService.updateSermon(
         slug,
         req.body,
         filePaths,
+        origin,
       );
-      res.json({ success: true, data: updated });
+      res.json({
+        success: true,
+        data: presentTeaching(updated.toObject(), origin, { userId: req.userId, admin: true }, true),
+      });
     } catch (error) {
       res.status(400).json({
         success: false,
