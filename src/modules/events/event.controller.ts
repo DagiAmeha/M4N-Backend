@@ -9,12 +9,13 @@ import mongoose from "mongoose";
 
 const eventInput = (req: Request): Record<string, any> => {
     const input: Record<string, any> = {};
-    for (const field of ["title", "description", "date_time", "location", "cover_image", "allows_registration", "is_full", "capacity"]) {
+    for (const field of ["title", "description", "type", "date_time", "date_label", "time_label", "location", "cover_image", "allows_registration", "is_full", "capacity"]) {
         if (Object.prototype.hasOwnProperty.call(req.body ?? {}, field)) input[field] = req.body[field];
     }
-    for (const field of ["title", "description", "location"]) {
+    for (const field of ["title", "description", "date_label", "time_label", "location"]) {
         if (typeof input[field] === "string") input[field] = input[field].trim();
     }
+    if (input.date_time === "") input.date_time = null;
     if (typeof input.capacity === "string") {
         input.capacity = input.capacity === "" ? null : Number(input.capacity);
     }

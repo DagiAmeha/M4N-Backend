@@ -21,6 +21,10 @@ jest.unstable_mockModule('../src/modules/events/event.model.js', () => {
       return this;
     }
 
+    toObject() {
+      return { ...this };
+    }
+
     static async findById(id: string) {
       return store.get(id) ?? null;
     }
@@ -103,6 +107,7 @@ describe('POST /api/events', () => {
         const newEvent: CreateEventInput = {
             "title": "test event",
             "description": "test description",
+            "type": "special",
             "date_time": "2025-12-12T12:00:00Z",
             "location": "test location",
             "cover_image": "test cover image url",
@@ -132,6 +137,7 @@ describe('POST /api/events', () => {
 
         expect(event).not.toBeNull();
         expect(event?.title).toBe(newEvent.title);
+        expect(event?.type).toBe("special");
         expect(event?.description).toBe(newEvent.description);
         expect(event?.date_time).toBe(newEvent.date_time);
         expect(event?.location).toBe(newEvent.location);
@@ -181,3 +187,44 @@ describe('POST /api/events', () => {
         expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
     })
 })
+
+describe('event type updates', () => {
+    const response = () => ({
+        status: jest.fn().mockReturnThis(),
+        json: jest.fn().mockReturnThis(),
+    });
+
+    it('shows a legacy event as regular and persists a type change', async () => {
+        const event = await new Event({
+            title: "Sunday service",
+            description: "Join us for worship",
+            date_time: "2026-12-20T07:00:00Z",
+            location: "Main hall",
+        }).save();
+        jest.spyOn(EventRegistration, 'countDocuments').mockResolvedValue(0);
+        const req: any = { params: { id: event._id } };
+        const read = response();
+
+        await EventController.getEventById(req, read as any);
+        expect(read.json).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ type: 'regular' }),
+        }));
+
+        const updated = response();
+        await EventController.updateEvent({ ...req, body: { type: 'special' } }, updated as any);
+        expect(updated.status).toHaveBeenCalledWith(200);
+        expect((await Event.findById(event._id))?.type).toBe('special');
+    });
+
+    it('rejects a type outside the dropdown choices', async () => {
+        const req: any = { params: { id: "1" }, body: { type: 'upcoming' } };
+        const res = response();
+
+        await EventController.updateEvent(req, res as any);
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(res.json).toHaveBeenCalledWith({
+            success: false,
+            message: "Choose Regular or Special.",
+        });
+    });
+});

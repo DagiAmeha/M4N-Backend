@@ -46,8 +46,9 @@ describe('payment return pages', () => {
     expect(appleAppAssociation({})).toBeNull();
   });
 
-  it('offers website access when the app does not open', () => {
-    expect(paymentAppFallbackHtml('book')).toContain('https://mfni.church/portal/#/store?library=1');
+  it('offers the appropriate website destination when the app does not open', () => {
+    expect(paymentAppFallbackHtml('book')).toContain('Read in the mobile app');
+    expect(paymentAppFallbackHtml('book')).toContain('https://mfni.church/portal/#/payment-history');
     expect(paymentAppFallbackHtml('subscription')).toContain('https://mfni.church/portal/#/subscriptions');
     expect(paymentAppFallbackHtml('<script>')).not.toContain('<script>');
   });

@@ -2,10 +2,11 @@ import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 
 const createUser = jest.fn<(...args: any[]) => Promise<any>>();
 const verifyIdToken = jest.fn<(...args: any[]) => Promise<any>>();
+const updateProfile = jest.fn<(...args: any[]) => Promise<any>>();
 jest.unstable_mockModule('../src/modules/auth/auth.service.js', () => ({ AuthService: { createUser } }));
 jest.unstable_mockModule('../src/config/firebase.js', () => ({ default: { auth: () => ({ verifyIdToken }) } }));
 jest.unstable_mockModule('../src/modules/users/user.service.js', () => ({
-  UserService: { toResponse: () => ({ id: 'verified-uid', username: 'Member', role: 'user' }) },
+  UserService: { updateProfile, toResponse: () => ({ id: 'verified-uid', username: 'Member', role: 'user' }) },
 }));
 const { AuthController } = await import('../src/modules/auth/auth.controller.js');
 
@@ -37,5 +38,42 @@ describe('public registration identity and privileges', () => {
       phone_number: '+251912345678', firebaseUid: 'verified-uid', email: 'verified@example.org', role: 'user' });
     expect(res.status).toHaveBeenCalledWith(201);
     expect(JSON.stringify(res.json.mock.calls)).not.toContain('HASH_MUST_NOT_BE_RETURNED');
+  });
+});
+
+describe('profile details update', () => {
+  it('saves only editable fields for the authenticated account', async () => {
+    updateProfile.mockResolvedValue({ username: 'Member' });
+    const res = response();
+    await AuthController.updateProfile({ userId: 'verified-uid', body: {
+      username: ' Member ', phone_number: '+251 (91) 234-5678',
+      firebaseUid: 'other-uid', email: 'other@example.org', role: 'admin',
+    } } as any, res);
+
+    expect(updateProfile).toHaveBeenCalledWith('verified-uid', {
+      username: 'Member', phone_number: '+251912345678',
+    });
+    expect(res.status).toHaveBeenCalledWith(200);
+  });
+
+  it('rejects an invalid phone number before writing to the database', async () => {
+    const res = response();
+    await AuthController.updateProfile({
+      userId: 'verified-uid', body: { phone_number: 'bad-number' },
+    } as any, res);
+
+    expect(updateProfile).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(400);
+  });
+
+  it('reports a username conflict in a short message', async () => {
+    updateProfile.mockRejectedValue({ code: 11000 });
+    const res = response();
+    await AuthController.updateProfile({
+      userId: 'verified-uid', body: { username: 'Member' },
+    } as any, res);
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith({ success: false, message: 'That username is taken.' });
   });
 });

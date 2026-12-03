@@ -1,5 +1,6 @@
-import { randomUUID } from "node:crypto";
-import { mkdir } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { constants as fsConstants, createReadStream, mkdir } from "node:fs";
+import { copyFile, readdir, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import type { Request, RequestHandler } from "express";
 import multer from "multer";
@@ -68,6 +69,98 @@ export const upload = multer({
     callback(null, true);
   },
 });
+
+const sermonImageExtensions = new Set(Object.values(imageTypes));
+const sermonImageDigestIndexes = new Map<string, Map<string, string>>();
+const sermonImageDigestIndexLoads = new Map<string, Promise<Map<string, string>>>();
+
+function sha256File(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = createHash("sha256");
+    const stream = createReadStream(filePath);
+    stream.on("data", (chunk: Buffer) => hash.update(chunk));
+    stream.once("error", reject);
+    stream.once("end", () => resolve(hash.digest("hex")));
+  });
+}
+
+async function sermonImageDigestIndex(directory: string, incomingPath: string) {
+  const cached = sermonImageDigestIndexes.get(directory);
+  if (cached) return cached;
+
+  let loading = sermonImageDigestIndexLoads.get(directory);
+  if (!loading) {
+    loading = (async () => {
+      const index = new Map<string, string>();
+      const entries = await readdir(directory, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isFile() || !sermonImageExtensions.has(path.extname(entry.name).toLowerCase())) continue;
+        const filePath = path.join(directory, entry.name);
+        if (path.resolve(filePath) === path.resolve(incomingPath)) continue;
+        try {
+          const digest = await sha256File(filePath);
+          if (!index.has(digest)) index.set(digest, filePath);
+        } catch {
+          // Ignore files removed or replaced while the index is being built.
+        }
+      }
+      sermonImageDigestIndexes.set(directory, index);
+      return index;
+    })();
+    sermonImageDigestIndexLoads.set(directory, loading);
+  }
+
+  try {
+    return await loading;
+  } finally {
+    if (sermonImageDigestIndexLoads.get(directory) === loading) {
+      sermonImageDigestIndexLoads.delete(directory);
+    }
+  }
+}
+
+/** Reuses an identical stored sermon cover instead of keeping another copy. */
+export async function reuseStoredSermonCover(file: Express.Multer.File): Promise<Express.Multer.File> {
+  const directory = path.join(publicUploadDir, "sermons", "images");
+  const filePath = path.resolve(file.path);
+  if (path.dirname(filePath) !== directory ||
+      !sermonImageExtensions.has(path.extname(filePath).toLowerCase())) {
+    throw new Error("Uploaded file is not a sermon cover image");
+  }
+
+  const digest = await sha256File(filePath);
+  const index = await sermonImageDigestIndex(directory, filePath);
+  let existingPath = index.get(digest);
+  if (existingPath) {
+    try {
+      if (!(await stat(existingPath)).isFile()) existingPath = undefined;
+    } catch {
+      existingPath = undefined;
+    }
+  }
+
+  if (existingPath) {
+    if (filePath !== existingPath) await unlink(filePath);
+    file.path = existingPath;
+    file.filename = path.basename(existingPath);
+    return file;
+  }
+
+  // Content-address new files so repeated covers can be found without rescanning.
+  const storedPath = path.join(directory, `${digest}${path.extname(filePath).toLowerCase()}`);
+  if (filePath !== storedPath) {
+    try {
+      await copyFile(filePath, storedPath, fsConstants.COPYFILE_EXCL);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    await unlink(filePath);
+  }
+  index.set(digest, storedPath);
+  file.path = storedPath;
+  file.filename = path.basename(storedPath);
+  return file;
+}
 
 export function uploadedMediaUrl(file: Express.Multer.File, req: Request): string {
   const relative = path.relative(publicUploadDir, file.path);

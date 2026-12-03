@@ -135,16 +135,34 @@ export class AuthController {
   static async updateProfile(req: Request, res: Response): Promise<void> {
     try {
       const userId = req.userId!;
-      const updateData: UpdateProfileInput = req.body;
+      const updateData: UpdateProfileInput = req.body ?? {};
 
-      // Only allow updating specific fields
       const allowedFields: UpdateProfileInput = {};
-      if (updateData.username) allowedFields.username = updateData.username;
+      if (updateData.username !== undefined) {
+        const name = typeof updateData.username === "string" ? updateData.username.trim() : "";
+        if (name.length < 3 || name.length > 30) {
+          res.status(400).json({ success: false, message: "Use 3–30 characters for the username." });
+          return;
+        }
+        allowedFields.username = name;
+      }
+      if (updateData.phone_number !== undefined) {
+        const phone = typeof updateData.phone_number === "string"
+          ? updateData.phone_number.replace(/[\s().-]/g, "")
+          : "";
+        if (!/^\+?\d{7,15}$/.test(phone)) {
+          res.status(400).json({ success: false, message: "Enter a valid phone number." });
+          return;
+        }
+        allowedFields.phone_number = phone;
+      }
       if (updateData.profile_image)
         allowedFields.profile_image = updateData.profile_image;
       if (req.file) allowedFields.profile_image = uploadedMediaUrl(req.file, req);
-      if (updateData.phone_number)
-        allowedFields.phone_number = updateData.phone_number;
+      if (Object.keys(allowedFields).length === 0) {
+        res.status(400).json({ success: false, message: "No changes to save." });
+        return;
+      }
 
       const user = await UserService.updateProfile(userId, allowedFields);
 
@@ -162,12 +180,11 @@ export class AuthController {
         data: UserService.toResponse(user),
       });
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Failed to update profile";
-      res.status(400).json({
-        success: false,
-        message,
-      });
+      if (typeof error === "object" && error !== null && "code" in error && error.code === 11000) {
+        res.status(409).json({ success: false, message: "That username is taken." });
+        return;
+      }
+      res.status(500).json({ success: false, message: "Couldn’t save your profile." });
     }
   }
 

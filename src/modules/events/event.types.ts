@@ -1,9 +1,15 @@
 import { Document, Types } from "mongoose";
 
+export const eventTypes = ["regular", "special"] as const;
+export type EventType = (typeof eventTypes)[number];
+
 export interface IEvent {
 	title: string;
 	description: string;
-	date_time: Date;
+	type: EventType;
+	date_time?: Date | null;
+	date_label?: string;
+	time_label?: string;
 	location: string;
 	cover_image?: string;
 	registration_count: number;
@@ -29,7 +35,10 @@ export interface IEventRegistrationDocument extends IEventRegistration, Document
 export interface CreateEventInput {
 	title: string;
 	description: string;
-	date_time: string; // Received as ISO string from frontend
+	type?: EventType;
+	date_time?: string | null; // Optional machine-readable schedule for sorting and registration
+	date_label?: string;
+	time_label?: string;
 	location: string;
 	cover_image?: string;
 	allows_registration?: boolean;
@@ -40,7 +49,10 @@ export interface CreateEventInput {
 export interface UpdateEventInput {
 	title?: string;
 	description?: string;
-	date_time?: string;
+	type?: EventType;
+	date_time?: string | null;
+	date_label?: string;
+	time_label?: string;
 	location?: string;
 	cover_image?: string;
 	allows_registration?: boolean;

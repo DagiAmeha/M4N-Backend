@@ -1,7 +1,12 @@
 import { Request, Response } from "express";
 import { stat } from "node:fs/promises";
 import { SermonService } from "./sermon.service.js";
-import { localSermonAudioPath, uploadedMediaUrl, uploadedSermonAudioRef } from "../../middlewares/upload.js";
+import {
+  localSermonAudioPath,
+  reuseStoredSermonCover,
+  uploadedMediaUrl,
+  uploadedSermonAudioRef,
+} from "../../middlewares/upload.js";
 import { getUserActiveSubscription, hasActiveSubscription } from "../subscriptions/subscription.service.js";
 import {
   externalTeachingAudio, premiumOfflineExpiry, presentTeaching, teachingAudioClaims,
@@ -161,6 +166,7 @@ export class SermonController {
         });
         return;
       }
+      await reuseStoredSermonCover(files.cover_image[0]);
       const catagoryId = await SermonService.getCategoryByName(
         req.body.category,
         uploadedMediaUrl(files.cover_image[0], req),
@@ -307,7 +313,10 @@ export class SermonController {
         audio_file?: Express.Multer.File[];
       };
       const filePaths: { cover_image?: string; audio_file?: string } = {};
-      if (files?.cover_image) filePaths.cover_image = uploadedMediaUrl(files.cover_image[0], req);
+      if (files?.cover_image) {
+        await reuseStoredSermonCover(files.cover_image[0]);
+        filePaths.cover_image = uploadedMediaUrl(files.cover_image[0], req);
+      }
       if (files?.audio_file) {
         filePaths.audio_file = uploadedSermonAudioRef(files.audio_file[0]);
       } else {

@@ -81,7 +81,7 @@ If SSL/HTTPS returns a directory listing, a static 404, or another site, the sub
 
 ## 8. Connect dashboard, mobile, and checkout
 
-Set the dashboard's `VITE_API_BASE_URL` to `https://YOUR_API_DOMAIN`. Rebuild Flutter web/mobile using `--dart-define=API_BASE_URL=https://YOUR_API_DOMAIN/api`. Deploy the new Flutter web build so its `/#/payment-result` route exists. For embedded donation checkout on a custom return origin, also build with `--dart-define=PAYMENT_RETURN_URL=https://YOUR_WEB_DOMAIN/#/payment-result`.
+Set the dashboard's `VITE_API_BASE_URL` to `https://YOUR_API_DOMAIN`. Rebuild Flutter web/mobile using `--dart-define=API_BASE_URL=https://YOUR_API_DOMAIN/api`. Publish the Flutter web build with its `/#/donations` and `/#/payment-result` routes before distributing the updated app. Set `PAYMENT_RETURN_URL=https://mfni.church/portal/#/payment-result` for Mission For Nation.
 
 For Mission For Nation, build Flutter web with `--base-href /portal/` and upload the build into the `mfni.church/portal/` directory. The receipt's **Open in app** button links to `https://app.mfni.church/payment-complete`. If the browser handles that link, the API serves a page with a link back to the web portal.
 

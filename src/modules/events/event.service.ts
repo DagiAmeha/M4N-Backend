@@ -13,13 +13,14 @@ export class EventService {
             { $sort: { createdAt: -1 } },
             { $lookup: { from: Event.collection.name, localField: "event_id", foreignField: "_id", as: "event" } },
             { $unwind: "$event" },
-            { $project: { user_id: 1, event_id: 1, createdAt: 1, updatedAt: 1, "event.title": 1, "event.date_time": 1 } },
+            { $project: { user_id: 1, event_id: 1, createdAt: 1, updatedAt: 1, "event.title": 1, "event.date_time": 1, "event.date_label": 1, "event.time_label": 1 } },
         ]);
     }
 
     private static toResponse(event: IEventDocument, count: number) {
         return {
             ...event.toObject(),
+            type: event.type ?? "regular",
             registration_count: count,
             manually_full: event.is_full,
             is_full: event.is_full || (event.capacity != null && count >= event.capacity),
@@ -52,7 +53,7 @@ export class EventService {
 
         const query: any = {};
         if (upcoming) {
-            query.date_time = { $gte: new Date() };
+            query.$or = [{ date_time: { $gte: new Date() } }, { date_time: null }];
         }
 
         const [events, total] = await Promise.all([
@@ -110,7 +111,7 @@ export class EventService {
             if (await EventRegistration.exists(filter).session(session)) {
                 throw new Error("Already registered");
             }
-            if (!event.allows_registration || event.date_time <= new Date()) {
+            if (!event.allows_registration || (event.date_time && event.date_time <= new Date())) {
                 throw new Error("Registration is not allowed");
             }
             const registrationCount = await EventRegistration.countDocuments({ event_id: eventId }).session(session);

@@ -64,7 +64,7 @@ app.get("/ready", (_req, res) => {
 
 app.get("/payment-result", (req, res) => {
   res.set("Cache-Control", "no-store");
-  res.type("html").send(paymentResultHtml(req.query.status));
+  res.type("html").send(paymentResultHtml(req.query.status, req.query.type));
 });
 
 app.get("/payment-complete", (req, res) => {

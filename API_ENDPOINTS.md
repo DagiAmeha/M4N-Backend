@@ -204,9 +204,13 @@ Book details (excludes `fileUrl`).
 
 ### Protected
 
+### `GET /api/books/:id/content` (Protected)
+
+Streams the private PDF to the authenticated purchaser for the mobile reader or offline download. Returns `403` without a completed purchase and `404` if the PDF is missing or still uses legacy storage. The response uses `Cache-Control: private, no-store` and contains no shareable file URL.
+
 ### `GET /api/books/:id/read` (Protected)
 
-Checks if user purchased the book, then returns a signed read URL.
+Legacy reader endpoint that checks if the user purchased the book, then returns a signed read URL.
 Returns `403` if not purchased.
 PDFs are stored under `UPLOAD_DIR/private` and the signed URL expires after one hour. Books with a legacy external file URL must be uploaded again by an administrator; the read endpoint returns `409` until migrated.
 
@@ -330,7 +334,7 @@ Query params:
 - `limit` (optional, `1-100`, default `10`)
 - `upcoming` (optional, `true|false`)
 
-Returns paginated events and `pagination` object.
+Returns paginated events and a `pagination` object. Each event has a `type` of `regular` or `special`. Events created before the type field was added are returned as `regular`.
 
 ### `GET /api/events/:id`
 
@@ -338,7 +342,7 @@ Get single event by MongoDB id.
 
 ### `GET /api/events/my-events` (Protected)
 
-Returns registrations for existing events in `data`. Each entry contains `event_id`, `user_id`, timestamps, and an `event` object with its title and date.
+Returns registrations for existing events in `data`. Each entry contains `event_id`, `user_id`, timestamps, and an `event` object with its title, optional `date_time`, and free-text `date_label` and `time_label` when provided.
 
 ### Admin
 
@@ -348,7 +352,9 @@ Body:
 
 - `title` (required, min 3 chars)
 - `description` (required)
-- `date_time` (required, ISO date string)
+- `type` (optional, `regular` or `special`, defaults to `regular`)
+- `date_label` and `time_label` (required together for a free-text schedule, such as `Sunday` and `From 3:00`)
+- `date_time` (optional ISO timestamp used for chronological sorting and automatic registration closing when known)
 - `location` (required)
 - `cover_image` (optional URL string in JSON, or image file in multipart form data)
 - `allows_registration` (optional boolean)
@@ -358,7 +364,7 @@ Body:
 
 Any update fields:
 
-- `title`, `description`, `date_time`, `location`, `cover_image`, `allows_registration`, `is_full`, `capacity`
+- `title`, `description`, `type`, `date_label`, `time_label`, `date_time`, `location`, `cover_image`, `allows_registration`, `is_full`, `capacity`
 - Use `is_full` to set the manual override. Reads return effective `is_full` and the separate override in `manually_full`.
 
 For multipart event updates, `cover_image` may be an image file. Boolean fields in multipart form data may be `true` or `false` strings.
@@ -485,6 +491,7 @@ All routes below require a Firebase ID token and an admin account.
 ## Donations
 
 - `POST /api/donations/initialize` (Protected) accepts `{ amount, message? }` and returns `{ checkoutUrl }`. The server uses the authenticated user's email and creates a pending donation.
+- The app opens the portal’s `/#/donations` page in the device browser. The form uses the donor’s signed-in website account to start Chapa checkout.
 - `GET /api/donations/verify/:txRef` checks the payment with Chapa, verifies amount and currency, marks the donation complete once, and redirects to `PAYMENT_RETURN_URL` with a status query parameter.
 - `CHAPA_SECRET` (or `CHAPA_TEST_SECRET_KEY`) and a public `BASE_URL` are required in the deployed backend environment. `BASE_URL` is the origin without `/api`.
 
@@ -508,11 +515,9 @@ All routes below require a Firebase ID token and an admin account.
 
 After checkout, book, subscription, and donation browsers return to the backend verification endpoint. The backend verifies the transaction with Chapa before redirecting to `PAYMENT_RETURN_URL` with `status=success|failed|pending`, `type=book|subscription|donation`, and `reference`.
 
-For the Flutter website, set `PAYMENT_RETURN_URL=https://YOUR_WEB_APP_DOMAIN/#/payment-result`. This route uses the current app theme and links to the library, membership, or payment history. It refreshes subscription access from the API; URL parameters never grant access.
+For the Mission For Nation portal, set `PAYMENT_RETURN_URL=https://mfni.church/portal/#/payment-result`. A completed book purchase points to My Library in the mobile app. The website shows plan access and payment history for the signed-in account. URL parameters never grant access.
 
-If `PAYMENT_RETURN_URL` is omitted, the backend serves a standalone result page at `BASE_URL/payment-result`. If using the standalone page, host the Flutter site at the same origin for its account button (`/#/profile`), or use the Flutter return URL above. An existing value pointing to another domain must be updated to the site that hosts this implementation.
-
-For embedded donation checkout using a custom return domain, build Flutter with `--dart-define=PAYMENT_RETURN_URL=https://YOUR_WEB_APP_DOMAIN/payment-result` so that only that origin and the API origin can finish checkout. Pending payments should be checked in the account before retrying.
+If `PAYMENT_RETURN_URL` is omitted, the backend serves a standalone result page at `BASE_URL/payment-result`, with an account link to the portal. Pending payments should be checked in the account before retrying.
 
 - `400`: validation or malformed input
 - `401`: missing/invalid auth token

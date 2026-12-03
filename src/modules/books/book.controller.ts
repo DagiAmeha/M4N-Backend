@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import { stat } from "node:fs/promises";
 import BookService from "./book.service.js";
 import jwt from "jsonwebtoken";
 import { ENV } from "../../config/env.js";
@@ -83,6 +84,35 @@ export class BookController {
   }
 
   // ================= READ ONLINE =================
+
+  // Stream directly to the authenticated reader without issuing a shareable URL.
+  static async readPurchasedPdf(req: Request<{ bookId: string }>, res: Response) {
+    const { bookId } = req.params;
+    const userId = req.userId;
+    res.set("Cache-Control", "private, no-store");
+    if (!userId) return res.status(401).json({ message: "Sign in to access your books." });
+    if (req.emailVerified === false) {
+      return res.status(403).json({ message: "Verify your email to access your books." });
+    }
+    if (!/^[0-9a-f]{24}$/i.test(bookId)) {
+      return res.status(404).json({ message: "Book not found." });
+    }
+
+    try {
+      if (!await BookService.canUserReadBook(userId, bookId)) {
+        return res.status(403).json({ message: "Purchase this book before reading it." });
+      }
+      const book = await BookService.getBookByIdToRead(bookId);
+      const file = book?.fileUrl ? privateBookFilePath(book.fileUrl) : undefined;
+      if (!file || !await stat(file).then((entry) => entry.isFile(), () => false)) {
+        return res.status(404).json({ message: "This book’s PDF is unavailable." });
+      }
+      res.set("X-Content-Type-Options", "nosniff").type("application/pdf");
+      return res.sendFile(file, { cacheControl: false });
+    } catch {
+      return res.status(500).json({ message: "Couldn’t open this book. Try again." });
+    }
+  }
 
   // GET /books/:bookId/read
   static async readBook(req: Request, res: Response) {
