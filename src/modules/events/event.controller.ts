@@ -6,16 +6,22 @@ import { uploadedMediaUrl } from "../../middlewares/upload.js";
 import { EventRegistration } from "./event.registration.model.js";
 import { User } from "../users/user.model.js";
 import mongoose from "mongoose";
+import { legacyEventSchedule } from "./event.schedule.js";
 
 const eventInput = (req: Request): Record<string, any> => {
     const input: Record<string, any> = {};
-    for (const field of ["title", "description", "type", "date_time", "date_label", "time_label", "location", "cover_image", "allows_registration", "is_full", "capacity"]) {
+    for (const field of ["title", "description", "type", "date", "time", "location", "cover_image", "allows_registration", "is_full", "capacity"]) {
         if (Object.prototype.hasOwnProperty.call(req.body ?? {}, field)) input[field] = req.body[field];
     }
-    for (const field of ["title", "description", "date_label", "time_label", "location"]) {
+    const body = req.body ?? {};
+    if (input.date === undefined && body.date_label !== undefined) input.date = body.date_label;
+    if (input.time === undefined && body.time_label !== undefined) input.time = body.time_label;
+    if (input.date === undefined && input.time === undefined && body.date_time != null) {
+        Object.assign(input, legacyEventSchedule(body.date_time));
+    }
+    for (const field of ["title", "description", "date", "time", "location"]) {
         if (typeof input[field] === "string") input[field] = input[field].trim();
     }
-    if (input.date_time === "") input.date_time = null;
     if (typeof input.capacity === "string") {
         input.capacity = input.capacity === "" ? null : Number(input.capacity);
     }

@@ -12,6 +12,7 @@
     "build": "tsc",
     "start": "node app.cjs",
     "test": "cross-env NODE_OPTIONS=--experimental-vm-modules jest",
+    "send:notifications": "node dist/send-notifications.js",
     "check:production": "node --import dotenv/config dist/check-production.js"
   },
   "keywords": [],

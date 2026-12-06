@@ -10,8 +10,13 @@ const startServer = async () => {
     const { connectDB } = await import("./config/db.js");
     const { startSubscriptionExpiryJob } = await import("./jobs/subscription-expiry.job.js");
     const { startPaymentReconciliationJob } = await import("./jobs/payment-reconciliation.job.js");
+    const { startNotificationJobs } = await import("./jobs/notifications.job.js");
+    const { default: Notification } = await import("./modules/notifications/notification.model.js");
     // Connect to MongoDB
     await connectDB();
+    const { migrateEventSchedules } = await import("./modules/events/event.migration.js");
+    await migrateEventSchedules();
+    await Notification.init();
 
     // Start server
     app.listen(ENV.PORT, () => {
@@ -22,6 +27,7 @@ const startServer = async () => {
       // start background jobs
       startSubscriptionExpiryJob();
       startPaymentReconciliationJob();
+      startNotificationJobs();
     });
   } catch (error) {
     console.error("Failed to start server:", error);

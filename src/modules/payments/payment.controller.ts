@@ -8,6 +8,7 @@ import Purchase from "../purchases/purchase.model.js";
 import Donation from "../donations/donation.model.js";
 import Subscription from "../subscriptions/subscription.model.js";
 import { SubscriptionStatus } from "../subscriptions/subscription.types.js";
+import { CheckoutConflict } from "./checkout.service.js";
 
 export const getPaymentHistoryController = async (req: Request, res: Response) => {
   try {
@@ -15,7 +16,7 @@ export const getPaymentHistoryController = async (req: Request, res: Response) =
     if (!userId) return res.status(401).json({ message: "Authentication is required" });
     const paidOrder = { paidAt: -1, createdAt: -1, _id: -1 } as const;
     const [purchases, donations, subscriptions] = await Promise.all([
-      Purchase.find({ userId, status: "completed" })
+      Purchase.find({ userId, status: { $in: ["completed", "duplicate"] } })
         .select("book bookTitle bookCover amount status paidAt createdAt")
         .populate("book", "title coverImage").sort(paidOrder).lean(),
       Donation.find({ userId, status: "completed" })
@@ -27,7 +28,7 @@ export const getPaymentHistoryController = async (req: Request, res: Response) =
           { status: { $in: [SubscriptionStatus.ACTIVE, SubscriptionStatus.CANCELLED, SubscriptionStatus.EXPIRED,
             "ACTIVE", "CANCELLED", "EXPIRED"] }, startDate: { $type: "date" } },
         ],
-      }).select("plan planName amount currency paidAt startDate createdAt")
+      }).select("plan planName amount currency status paidAt startDate createdAt")
         .populate("plan", "name currency").sort(paidOrder).lean(),
     ]);
     return res.status(200).json({
@@ -75,10 +76,10 @@ export const initializeBookPaymentController = async (
 
     return res.status(200).json({ checkoutUrl });
   } catch (error) {
+    if (error instanceof CheckoutConflict) return res.status(409).json({ code: error.code, message: error.message });
     const message = error instanceof Error ? error.message : "";
     if (message === "Invalid book ID" || message === "Invalid book price") return res.status(400).json({ message });
     if (message === "Book not found" || message === "Account profile not found") return res.status(404).json({ message });
-    if (message === "Book already purchased") return res.status(409).json({ message });
     if (message === "Payment service is not configured") return res.status(503).json({ message });
     return res.status(502).json({ message: "Failed to initialize payment" });
   }
@@ -99,7 +100,7 @@ export const initializeSubscriptionPaymentController = async (
 
     return res.status(200).json({ checkoutUrl });
   } catch (error) {
-    console.error("initializeSubscriptionPaymentController error:", error);
+    if (error instanceof CheckoutConflict) return res.status(409).json({ code: error.code, message: error.message });
     const message = error instanceof Error ? error.message : "Payment service is unavailable";
     if (message === "Account profile not found") {
       return res.status(404).json({ message: "Account profile not found. Please sign in again." });
@@ -107,7 +108,7 @@ export const initializeSubscriptionPaymentController = async (
     if (message === "Invalid subscription plan") {
       return res.status(400).json({ message: "This subscription plan is unavailable." });
     }
-    if (message === "Chapa API key is not configured") {
+    if (message === "Payment service is not configured") {
       return res.status(503).json({ message: "Payment service is not configured." });
     }
     return res.status(502).json({ message: "Payment service is unavailable. Please try again." });

@@ -17,8 +17,8 @@ router.delete("/:id/like", authMiddleware, TestimonyController.unlikeTestimony);
 router.post("/:id/comment", authMiddleware, TestimonyController.commentOnTestimony);
 
 // Admin
-router.post("/", authMiddleware, adminOnly, upload.array("images", 10), TestimonyController.createTestimony);
-router.put("/:id", authMiddleware, adminOnly, upload.array("images", 10), TestimonyController.updateTestimony);
+router.post("/", authMiddleware, adminOnly, upload.single("images"), TestimonyController.createTestimony);
+router.put("/:id", authMiddleware, adminOnly, upload.single("images"), TestimonyController.updateTestimony);
 router.delete("/:id", authMiddleware, adminOnly, TestimonyController.deleteTestimony);
 
 export default router;

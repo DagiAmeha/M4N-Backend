@@ -1,5 +1,15 @@
 import { CreateTestimonyInput, UpdateTestimonyInput } from "./testimony.types.js";
 
+function validateImages(images: unknown): string | null {
+  if (images === undefined) return null;
+  if (!Array.isArray(images)) return "images must be an array of URLs";
+  if (images.length > 1) return "Choose one testimony image.";
+  if (!images.every((image) => typeof image === "string" && image.trim().length > 0)) {
+    return "images must contain only non-empty string URLs";
+  }
+  return null;
+}
+
 export class TestimonyValidator {
   static validateCreate(data: CreateTestimonyInput): string | null {
     if (!data || typeof data !== "object") {
@@ -18,14 +28,8 @@ export class TestimonyValidator {
       return "text_content must be at least 10 characters long";
     }
 
-    if (data.images !== undefined) {
-      if (!Array.isArray(data.images)) {
-        return "images must be an array of URLs";
-      }
-      if (!data.images.every((image) => typeof image === "string" && image.trim().length > 0)) {
-        return "images must contain only non-empty string URLs";
-      }
-    }
+    const imageError = validateImages(data.images);
+    if (imageError) return imageError;
 
     if (!data.posted_by || typeof data.posted_by !== "string" || !data.posted_by.trim()) {
       return "posted_by is required";
@@ -58,15 +62,8 @@ export class TestimonyValidator {
       return "text_content must be at least 10 characters long";
     }
 
-    if (data.images !== undefined) {
-      if (!Array.isArray(data.images)) {
-        return "images must be an array of URLs";
-      }
-
-      if (!data.images.every((image) => typeof image === "string" && image.trim().length > 0)) {
-        return "images must contain only non-empty string URLs";
-      }
-    }
+    const imageError = validateImages(data.images);
+    if (imageError) return imageError;
 
     if (data.posted_by !== undefined && (typeof data.posted_by !== "string" || !data.posted_by.trim())) {
       return "posted_by must be a non-empty string";

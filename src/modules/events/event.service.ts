@@ -1,5 +1,6 @@
 import { Event } from "./event.model.js";
 import { EventRegistration } from "./event.registration.model.js";
+import { eventSchedule } from "./event.schedule.js";
 import {
     IEventDocument,
     CreateEventInput,
@@ -13,13 +14,20 @@ export class EventService {
             { $sort: { createdAt: -1 } },
             { $lookup: { from: Event.collection.name, localField: "event_id", foreignField: "_id", as: "event" } },
             { $unwind: "$event" },
-            { $project: { user_id: 1, event_id: 1, createdAt: 1, updatedAt: 1, "event.title": 1, "event.date_time": 1, "event.date_label": 1, "event.time_label": 1 } },
+            { $project: { user_id: 1, event_id: 1, createdAt: 1, updatedAt: 1, "event.title": 1, "event.date": 1, "event.time": 1 } },
         ]);
     }
 
     private static toResponse(event: IEventDocument, count: number) {
+        const raw = event.toObject();
+        const { date_time, date_label, time_label, ...fields } = raw;
+        const schedule = eventSchedule(raw);
         return {
-            ...event.toObject(),
+            ...fields,
+            ...schedule,
+            // Read aliases support apps released before the string fields.
+            date_label: schedule.date,
+            time_label: schedule.time,
             type: event.type ?? "regular",
             registration_count: count,
             manually_full: event.is_full,
@@ -48,17 +56,14 @@ export class EventService {
         limit?: number;
         upcoming?: boolean;
     } = {}) {
-        const { page = 1, limit = 10, upcoming = false } = options;
+        const { page = 1, limit = 10 } = options;
         const skip = (page - 1) * limit;
 
         const query: any = {};
-        if (upcoming) {
-            query.$or = [{ date_time: { $gte: new Date() } }, { date_time: null }];
-        }
 
         const [events, total] = await Promise.all([
             Event.find(query)
-                .sort({ date_time: 1, _id: 1 })
+                .sort({ createdAt: -1, _id: -1 })
                 .skip(skip)
                 .limit(limit),
             Event.countDocuments(query),
@@ -87,9 +92,16 @@ export class EventService {
         id: string,
         input: UpdateEventInput,
     ): Promise<IEventDocument | null> {
-        return Event.findByIdAndUpdate(id, input, {
+        const update = {
+            $set: input,
+            ...(input.date !== undefined && input.time !== undefined && {
+                $unset: { date_time: "", date_label: "", time_label: "" },
+            }),
+        };
+        return Event.findByIdAndUpdate(id, update, {
             new: true,
             runValidators: true,
+            strict: false,
         });
     }
 
@@ -111,7 +123,7 @@ export class EventService {
             if (await EventRegistration.exists(filter).session(session)) {
                 throw new Error("Already registered");
             }
-            if (!event.allows_registration || (event.date_time && event.date_time <= new Date())) {
+            if (!event.allows_registration) {
                 throw new Error("Registration is not allowed");
             }
             const registrationCount = await EventRegistration.countDocuments({ event_id: eventId }).session(session);

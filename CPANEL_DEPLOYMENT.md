@@ -101,6 +101,20 @@ Deploy the backend before releasing the mobile Downloads feature. Test downloadi
 
 Passenger can suspend an idle app, so subscription expiry and payment reconciliation run only while the Node process is active. Payment callbacks still verify transactions when Passenger starts the app to serve the callback. Paid-content access also checks subscription expiry dates during requests.
 
+### Push notifications and subscription reminders
+
+The backend uses the same Firebase project as the mobile app to send pushes. Enable the Firebase Cloud Messaging API for that project and configure the iOS APNs key in Firebase if you publish for iPhone. Users receive pushes on registered devices that allow notifications, and can also fetch their saved inbox from the app.
+
+Run the notification job from cPanel Cron Jobs every five minutes so reminders and delivery retries continue while Passenger is idle. Use the Node executable and application directory for your hosting account, with the same MongoDB and Firebase settings available to the command. For example:
+
+```cron
+*/5 * * * * cd /home/YOUR_CPANEL_USERNAME/church-backend && /absolute/path/to/node dist/send-notifications.js
+```
+
+The job queues one reminder when an account's teaching access ends within three days. Payment notices are saved after Chapa confirms payment.
+
 For an existing deployment, extract the new archive into the current Node application root, replacing the startup file, dependency manifests, and compiled code. Preserve the server's `.env`, `serviceAccountKey.json`, and upload directory. Run `npm ci --omit=dev` if dependencies changed, then restart in cPanel and check `/health` and `/ready`. Event registrations and payment settlement use MongoDB transactions, which require a replica set or sharded cluster such as MongoDB Atlas.
+
+On startup, existing event schedules are converted to separate `date` and `time` strings. Existing text labels take precedence, and legacy timestamps are split using Africa/Addis_Ababa time. The conversion preserves creation/update timestamps and removes the old schedule fields once both strings are available.
 
 References: [cPanel Node deployment](https://docs.cpanel.net/knowledge-base/web-services/how-to-install-a-node.js-application/), [CloudLinux Node Selector and ES module wrapper](https://docs.cloudlinux.com/cloudlinuxos/cloudlinux_os_components/#node-js-selector).

@@ -38,6 +38,8 @@ const subscriptionSchema = new Schema<ISubscription>(
     planName: String,
     durationDays: Number,
     paidAt: Date,
+    checkoutState: { type: String, enum: ["initializing", "open", "closed"], select: false },
+    checkoutUrl: { type: String, select: false },
     nextVerificationAt: Date,
 
     startDate: {
@@ -57,6 +59,7 @@ const subscriptionSchema = new Schema<ISubscription>(
 
 subscriptionSchema.index({ status: 1, nextVerificationAt: 1, createdAt: 1 });
 subscriptionSchema.index({ userId: 1, status: 1, endDate: -1 });
+subscriptionSchema.index({ userId: 1, plan: 1, status: 1, endDate: -1 });
 const Subscription = model<ISubscription>("Subscription", subscriptionSchema);
 
 export default Subscription;

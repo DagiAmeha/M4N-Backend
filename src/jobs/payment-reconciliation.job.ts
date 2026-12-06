@@ -25,6 +25,7 @@ async function reconcilePayments(model: Model<any>, verify: (reference: string) 
         { $or: [{ nextVerificationAt: null }, { nextVerificationAt: { $lte: now } }] },
       ],
       createdAt: { $lte: new Date(now.getTime() - 5 * minute) },
+      checkoutState: { $nin: ["closed", "initializing"] },
     }, { $set: { nextVerificationAt: new Date(now.getTime() + 15 * minute) } }, {
       sort: { nextVerificationAt: 1, createdAt: 1 },
       timestamps: false,

@@ -5,7 +5,7 @@ import Donation from "../src/modules/donations/donation.model.js";
 import Subscription from "../src/modules/subscriptions/subscription.model.js";
 
 describe("member payment history", () => {
-  it("queries completed book purchases and donations, and includes paid subscriptions", async () => {
+  it("shows verified charges and excludes unpaid checkout attempts", async () => {
     const purchases = [{ _id: "purchase", status: "completed" }];
     const donations = [{ _id: "donation", status: "completed" }];
     const subscriptions = [{ _id: "subscription", paidAt: new Date() }];
@@ -23,7 +23,9 @@ describe("member payment history", () => {
     const memberships = jest.spyOn(Subscription, "find").mockReturnValue(historyQuery(subscriptions));
     const response: any = { status: jest.fn().mockReturnThis(), json: jest.fn() };
     await getPaymentHistoryController({ userId: "member" } as any, response);
-    expect(books).toHaveBeenCalledWith({ userId: "member", status: "completed" });
+    expect(books).toHaveBeenCalledWith({
+      userId: "member", status: { $in: ["completed", "duplicate"] },
+    });
     expect(gifts).toHaveBeenCalledWith({ userId: "member", status: "completed" });
     expect(memberships).toHaveBeenCalledWith(expect.objectContaining({
       userId: "member",

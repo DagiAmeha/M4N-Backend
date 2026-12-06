@@ -10,9 +10,10 @@ interface ChapaTransaction {
 }
 
 export class CheckoutUnpaidError extends PaymentPendingError {}
+export class CheckoutNotFoundError extends PaymentPendingError {}
 export class PaymentVerificationError extends Error {}
 
-export async function verifyChapaTransaction(reference: string, amount: number, currency: string) {
+export async function readChapaPaymentStatus(reference: string, amount: number, currency: string) {
   const key = process.env.CHAPA_SECRET || process.env.CHAPA_TEST_SECRET_KEY;
   if (!key) throw new PaymentPendingError("Payment verification is unavailable");
 
@@ -26,9 +27,14 @@ export async function verifyChapaTransaction(reference: string, amount: number, 
   } catch (error) {
     // Chapa can return 404 for an unpaid checkout as well as an unknown reference.
     const response = (error as { response?: { status?: number; data?: { message?: string } } })?.response;
-    if (response?.status === 404 &&
-        /^payment not paid yet\.?$/i.test(String(response.data?.message ?? "").trim())) {
-      throw new CheckoutUnpaidError("Checkout has not been paid");
+    if (response?.status === 404) {
+      const message = String(response.data?.message ?? "").trim();
+      if (/^payment not paid yet\.?$/i.test(message)) {
+        throw new CheckoutUnpaidError("Checkout has not been paid");
+      }
+      if (/^(invalid transaction|transaction not found)\.?$/i.test(message)) {
+        throw new CheckoutNotFoundError("Chapa could not find the checkout");
+      }
     }
     throw new PaymentPendingError("Payment is awaiting confirmation");
   }
@@ -41,5 +47,9 @@ export async function verifyChapaTransaction(reference: string, amount: number, 
       Number(payment.amount) !== amount || (mode && payment.mode !== mode)) {
     throw new PaymentVerificationError("Chapa transaction details do not match the payment");
   }
-  return payment.status === "success";
+  return payment.status as "success" | "failed" | "cancelled";
+}
+
+export async function verifyChapaTransaction(reference: string, amount: number, currency: string) {
+  return (await readChapaPaymentStatus(reference, amount, currency)) === "success";
 }

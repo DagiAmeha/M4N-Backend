@@ -23,10 +23,12 @@ const PurchaseSchema = new Schema<IPurchase>(
     },
     status: {
       type: String,
-      enum: ["pending", "completed", "failed", "abandoned"],
+      enum: ["pending", "completed", "failed", "abandoned", "duplicate"],
       default: "pending",
     },
     paidAt: Date,
+    checkoutState: { type: String, enum: ["initializing", "open", "closed"], select: false },
+    checkoutUrl: { type: String, select: false },
     nextVerificationAt: Date,
     bookTitle: String,
     bookCover: String,

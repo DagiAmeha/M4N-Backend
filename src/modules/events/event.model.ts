@@ -5,9 +5,8 @@ const eventSchema = new Schema<IEventDocument>({
     title: { type: String, required: true },
     description: { type: String, required: true },
     type: { type: String, enum: eventTypes, default: "regular", required: true },
-    date_time: { type: Date, required: false, default: null },
-    date_label: { type: String, trim: true, maxlength: 120 },
-    time_label: { type: String, trim: true, maxlength: 120 },
+    date: { type: String, required: true, trim: true, maxlength: 120 },
+    time: { type: String, required: true, trim: true, maxlength: 120 },
     location: { type: String, required: true },
     cover_image: { type: String, required: false },
     registration_count: { type: Number, default: 0 },
@@ -20,7 +19,7 @@ const eventSchema = new Schema<IEventDocument>({
 });
 
 // Indexes for performance
-eventSchema.index({ date_time: 1 });
+eventSchema.index({ type: 1, createdAt: -1 });
 eventSchema.index({ title: "text" }); // Text index for title search
 
 export const Event = mongoose.model<IEventDocument>("Event", eventSchema);

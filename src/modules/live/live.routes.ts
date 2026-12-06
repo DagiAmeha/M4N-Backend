@@ -2,17 +2,32 @@ import { Router } from "express";
 import { authMiddleware } from "../auth/auth.middleware.js";
 import { adminOnly } from "../../middlewares/admin.middleware.js";
 import LiveSession from "./live.model.js";
+import { isYouTubeBroadcastLive } from "./youtube-live.js";
 
 const router = Router();
 
 router.get("/", async (_req, res) => {
+  res.set("Cache-Control", "no-store");
   try {
     const session = await LiveSession.findOne({ key: "current" }).lean();
-    const youtubeVideoId = session?.youtubeVideoId ?? process.env.LIVE_YOUTUBE_VIDEO_ID ?? "";
-    const isLiveNow = session
-      ? Boolean(youtubeVideoId && session.endsAt && session.endsAt > new Date())
-      : process.env.LIVE_IS_NOW === "true" && youtubeVideoId.length > 0;
-    return res.json({ success: true, data: { isLiveNow, youtubeVideoId } });
+    const youtubeVideoId = (session?.youtubeVideoId ?? process.env.LIVE_YOUTUBE_VIDEO_ID ?? "").trim();
+    const validId = /^[a-zA-Z0-9_-]{11}$/.test(youtubeVideoId);
+    const sessionIsActive = () => validId && (session
+      ? Boolean(session.endsAt && session.endsAt.getTime() > Date.now())
+      : process.env.LIVE_IS_NOW === "true");
+    const youtubeKey = process.env.YOUTUBE_DATA_API_KEY?.trim();
+    const youtubeLive = youtubeKey
+      ? sessionIsActive() && await isYouTubeBroadcastLive(youtubeVideoId, youtubeKey)
+      : undefined;
+    const isLiveNow = sessionIsActive();
+    return res.json({
+      success: true,
+      data: {
+        isLiveNow,
+        youtubeVideoId,
+        ...(youtubeLive !== undefined && { youtubeLive: isLiveNow && youtubeLive }),
+      },
+    });
   } catch {
     return res.status(500).json({ success: false, message: "Failed to load live status" });
   }

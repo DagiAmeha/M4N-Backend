@@ -5,6 +5,7 @@ import mongoose from "mongoose";
 import { hasActiveSubscription } from "../subscriptions/subscription.service.js";
 import { localSermonAudioPath } from "../../middlewares/upload.js";
 import { presentTeaching, type MediaViewer } from "./sermon-media.js";
+import { enqueueNotification } from "../notifications/notification.service.js";
 
 const slugifyFn = (slugify as any).default ? (slugify as any).default : slugify;
 
@@ -52,7 +53,15 @@ export class SermonService {
     if (sermon.is_premium && sermon.audio_file && !localSermonAudioPath(sermon.audio_file, origin)) {
       throw new Error("Upload the audio file to make this teaching premium");
     }
-    return sermon.save();
+    return SermonModel.db.transaction(async (session) => {
+      const saved = await sermon.save({ session });
+      await enqueueNotification({
+        id: "teaching:" + saved.id,
+        type: "teaching", title: "New teaching",
+        body: saved.title.slice(0, 240),
+      }, session);
+      return saved;
+    });
   }
 
   static async createCategory(input: {

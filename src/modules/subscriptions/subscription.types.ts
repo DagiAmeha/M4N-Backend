@@ -7,6 +7,7 @@ export enum SubscriptionStatus {
   CANCELLED = "cancelled",
   FAILED = "failed", // used when renewal payment processed
   ABANDONED = "abandoned",
+  DUPLICATE = "duplicate",
 }
 
 export const eligibleSubscriptionStatuses = [
@@ -28,6 +29,8 @@ export interface ISubscription {
   durationDays?: number;
   paidAt?: Date;
   nextVerificationAt?: Date;
+  checkoutState?: "initializing" | "open" | "closed";
+  checkoutUrl?: string;
 
   startDate?: Date;
   endDate?: Date;

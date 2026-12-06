@@ -258,13 +258,15 @@ curl -X POST https://church-backend-s1rb.onrender.com/api/books/create \
 
 ### `POST /api/payments/initialize` (Protected)
 
-Creates Chapa checkout and stores pending purchase.
+Reserves a pending purchase before creating a Chapa checkout. The same account and book reuse an open checkout.
 
 Body (JSON): `bookId` (required). The server uses the signed-in user's account details.
 
 Response:
 
 - `{ checkoutUrl: "..." }`
+- `409 BOOK_ALREADY_OWNED` if the account already owns the book.
+- `409 CHECKOUT_IN_PROGRESS` while the server is creating or confirming an existing checkout.
 
 ### `GET /api/payments/book/verify/:tx_ref`
 
@@ -285,7 +287,7 @@ curl -X POST https://church-backend-s1rb.onrender.com/api/payments/initialize \
 
 ### `GET /api/payments/history` (Protected)
 
-Returns `{ data: { purchases: [...], donations: [...], subscriptions: [...] } }` for the signed-in user. History shows verified payments. Clients should display `paidAt`, falling back to the legacy `startDate` for subscriptions or `createdAt` when the paid date is missing. Admin payment lists retain checkout attempts.
+Returns `{ data: { purchases: [...], donations: [...], subscriptions: [...] } }` for the signed-in user. History shows verified payments. Clients should display `paidAt`, falling back to the legacy `startDate` for subscriptions or `createdAt` when the paid date is missing. A confirmed charge from an older duplicate checkout has status `duplicate` and needs review. It does not create another purchase or subscription period. Admin payment lists retain checkout attempts.
 
 The server reconciles outstanding checkout attempts with Chapa in the background. It can mark a checkout abandoned after two days when Chapa explicitly reports it is unpaid. Late verified success can still complete the record. Registration, donation settlement, and subscription settlement use MongoDB transactions and require a replica set or sharded cluster, as provided by Atlas.
 
@@ -296,7 +298,7 @@ The server reconciles outstanding checkout attempts with Chapa in the background
 All subscription routes require a Firebase ID token.
 
 - `GET /api/subscription/plans`: active plans in `data`, including `_id`, `price`, `currency`, and `durationDays`.
-- `POST /api/subscription/:planId/initiate`: creates Chapa checkout for the signed-in user's account; returns `{ checkoutUrl: "..." }`. The server determines the customer and plan price.
+- `POST /api/subscription/:planId/initiate`: returns or reuses a Chapa checkout for the signed-in account and plan. The server determines the customer and plan price. While that paid period is active, the response is `409 PLAN_ALREADY_SUBSCRIBED`. The same plan can be purchased after it ends.
 - `GET /api/subscription/my-subscription`: active subscription in `data`, or `null`.
 - `DELETE /api/subscription/current/cancel`: cancels renewal; access lasts until `endDate`.
 - `GET /api/payments/subscription/verify/:tx_ref`: verifies a pending Chapa payment and redirects to the configured payment result page.
@@ -332,9 +334,9 @@ Query params:
 
 - `page` (optional, positive integer, default `1`)
 - `limit` (optional, `1-100`, default `10`)
-- `upcoming` (optional, `true|false`)
+- `upcoming` (accepted for older clients, returns the event list because schedules are free text)
 
-Returns paginated events and a `pagination` object. Each event has a `type` of `regular` or `special`. Events created before the type field was added are returned as `regular`.
+Returns events in newest-first order and a `pagination` object. Each event has a `type` of `regular` or `special`, with separate string fields `date` and `time`. Events created before the type field was added are returned as `regular`.
 
 ### `GET /api/events/:id`
 
@@ -342,7 +344,7 @@ Get single event by MongoDB id.
 
 ### `GET /api/events/my-events` (Protected)
 
-Returns registrations for existing events in `data`. Each entry contains `event_id`, `user_id`, timestamps, and an `event` object with its title, optional `date_time`, and free-text `date_label` and `time_label` when provided.
+Returns registrations for existing events in `data`. Each entry contains `event_id`, `user_id`, timestamps, and an `event` object with its title, `date`, and `time`.
 
 ### Admin
 
@@ -353,8 +355,8 @@ Body:
 - `title` (required, min 3 chars)
 - `description` (required)
 - `type` (optional, `regular` or `special`, defaults to `regular`)
-- `date_label` and `time_label` (required together for a free-text schedule, such as `Sunday` and `From 3:00`)
-- `date_time` (optional ISO timestamp used for chronological sorting and automatic registration closing when known)
+- `date` (required string, up to 120 characters, such as `Sunday` or an Amharic day/date)
+- `time` (required string, up to 120 characters, such as `From 3:00` or an Amharic time)
 - `location` (required)
 - `cover_image` (optional URL string in JSON, or image file in multipart form data)
 - `allows_registration` (optional boolean)
@@ -364,7 +366,7 @@ Body:
 
 Any update fields:
 
-- `title`, `description`, `type`, `date_label`, `time_label`, `date_time`, `location`, `cover_image`, `allows_registration`, `is_full`, `capacity`
+- `title`, `description`, `type`, `date`, `time`, `location`, `cover_image`, `allows_registration`, `is_full`, `capacity`
 - Use `is_full` to set the manual override. Reads return effective `is_full` and the separate override in `manually_full`.
 
 For multipart event updates, `cover_image` may be an image file. Boolean fields in multipart form data may be `true` or `false` strings.
@@ -377,7 +379,7 @@ Delete event.
 
 ### `POST /api/events/:id/register` (Protected)
 
-Registers a user with a verified email for an upcoming event with open registration.
+Registers a user with a verified email while the event's registration is open and capacity is available. Free-text schedules do not automatically close registration.
 Can return `409` for already registered/full/registration not allowed.
 
 ### `DELETE /api/events/:id/unregister` (Protected)
@@ -443,12 +445,13 @@ Body:
 - `text_content` (required, min 10)
 - `posted_by` (required)
 - `verse` (optional)
-- `images` (optional `string[]`)
+- `images` (optional, one uploaded image in multipart or an array with at most one URL in JSON)
 - `youtube_video_id` (optional)
 
 ### `PUT /api/testimonies/:id` (Protected + Admin)
 
 Same fields as create, all optional. At least one field required.
+An uploaded image replaces the current image. Omit `images` to keep existing media or send an empty array to clear it.
 
 ### `DELETE /api/testimonies/:id` (Protected + Admin)
 
@@ -472,6 +475,7 @@ curl -X POST https://church-backend-s1rb.onrender.com/api/testimonies \
 ## Live status
 
 - `GET /api/live` returns `{ data: { isLiveNow, youtubeVideoId } }` for the mobile home screen.
+- When `YOUTUBE_DATA_API_KEY` is configured, the response also includes `youtubeLive` for the video selected in the dashboard. The mobile app uses that value to distinguish a scheduled, active, or ended YouTube broadcast.
 - `POST /api/live/start` (Admin) accepts `{ youtubeVideoId, durationMinutes }`. The video ID must be 11 characters and the duration a whole number from 1 to 1440. The session is stored in MongoDB and expires automatically for status reads.
 - `POST /api/live/stop` (Admin) stops the current session.
 - `LIVE_YOUTUBE_VIDEO_ID` and `LIVE_IS_NOW` remain a fallback until the first live session is started or stopped through the dashboard.
@@ -495,9 +499,13 @@ All routes below require a Firebase ID token and an admin account.
 - `GET /api/donations/verify/:txRef` checks the payment with Chapa, verifies amount and currency, marks the donation complete once, and redirects to `PAYMENT_RETURN_URL` with a status query parameter.
 - `CHAPA_SECRET` (or `CHAPA_TEST_SECRET_KEY`) and a public `BASE_URL` are required in the deployed backend environment. `BASE_URL` is the origin without `/api`.
 
-## Device token sync
+## Notifications
 
-- `POST /api/users/fcm-token` (Protected) accepts `{ token }` and saves the token for the authenticated user without duplicates. This stores device tokens; sending push notifications is a separate operation.
+- `POST /api/users/fcm-token` (Protected) accepts `{ token }` and saves the token for the authenticated user without duplicates.
+- `DELETE /api/users/fcm-token` (Protected) accepts `{ token }` and removes that device token from the signed-in account. It returns `204` when the token is removed or already absent.
+- `GET /api/users/notifications` (Protected) returns recent public teaching announcements and alerts for the signed-in account. Each item has `id`, `type`, `title`, `body`, and `receivedAt`.
+- Alerts are queued for newly published teachings, verified donations, book purchases, and subscriptions. The reminder job queues one alert when the account's teaching access is within three days of ending.
+- Pushes use the same stable event ID as the saved inbox. Payment and expiry pushes target the account's registered Firebase devices.
 
 ## cPanel file storage
 

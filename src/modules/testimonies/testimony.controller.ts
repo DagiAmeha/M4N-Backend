@@ -62,29 +62,8 @@ const parseImagesField = (value: unknown): string[] | undefined => {
   return [trimmed];
 };
 
-const getUploadedImageUrls = (req: Request): string[] => {
-  const files = req.files as Express.Multer.File[] | Record<string, Express.Multer.File[]> | undefined;
-
-  if (!files) {
-    return [];
-  }
-
-  if (Array.isArray(files)) {
-    return files.map((file) => uploadedMediaUrl(file, req));
-  }
-
-  const testimonyFiles = files.images ?? files.testimonyImages ?? files.testimonyImage ?? [];
-  return testimonyFiles
-    .map((file) => uploadedMediaUrl(file, req));
-};
-
-const mergeImageInputs = (bodyImages: string[] | undefined, uploadedImages: string[]): string[] | undefined => {
-  if (bodyImages === undefined && uploadedImages.length === 0) {
-    return undefined;
-  }
-
-  return [...(bodyImages ?? []), ...uploadedImages];
-};
+const testimonyImages = (req: Request): string[] | undefined =>
+  req.file ? [uploadedMediaUrl(req.file, req)] : parseImagesField(req.body?.images);
 
 export class TestimonyController {
   static async getTestimonies(req: Request, res: Response): Promise<void> {
@@ -193,10 +172,8 @@ export class TestimonyController {
         youtube_video_id: getOptionalString(body.youtube_video_id),
       };
 
-      const mergedImages = mergeImageInputs(parseImagesField(body.images), getUploadedImageUrls(req));
-      if (mergedImages !== undefined) {
-        input.images = mergedImages;
-      }
+      const images = testimonyImages(req);
+      if (images !== undefined) input.images = images;
 
       const validationError = TestimonyValidator.validateCreate(input);
 
@@ -241,10 +218,8 @@ export class TestimonyController {
       const youtubeVideoId = getOptionalString(body.youtube_video_id);
       if (youtubeVideoId !== undefined) input.youtube_video_id = youtubeVideoId;
 
-      const mergedImages = mergeImageInputs(parseImagesField(body.images), getUploadedImageUrls(req));
-      if (mergedImages !== undefined) {
-        input.images = mergedImages;
-      }
+      const images = testimonyImages(req);
+      if (images !== undefined) input.images = images;
 
       if (Object.keys(input).length === 0) {
         res.status(400).json({ success: false, message: "At least one field must be provided" });

@@ -7,6 +7,7 @@ import Donation from "./donation.model.js";
 import { adminOnly } from "../../middlewares/admin.middleware.js";
 import { paymentResultUrl, PaymentPendingError } from "../payments/payment-result.js";
 import { PaymentVerificationError, verifyChapaTransaction } from "../payments/chapa-verification.js";
+import { enqueueNotification } from "../notifications/notification.service.js";
 
 const router = Router();
 
@@ -96,6 +97,12 @@ export async function verifyDonationPayment(reference: string) {
       await User.updateOne({ firebaseUid: donation.userId }, {
         $inc: { total_donations: donation.amount },
       }, { session });
+      await enqueueNotification({
+        id: "donation-paid:" + reference,
+        type: "donation", userId: donation.userId,
+        title: "Donation confirmed",
+        body: "Thank you for your support. Your receipt is in Payment History.",
+      }, session);
     }
   });
   return true;
