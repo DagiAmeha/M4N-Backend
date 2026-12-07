@@ -1,6 +1,7 @@
 import { Event } from "./event.model.js";
 import { EventRegistration } from "./event.registration.model.js";
 import { eventSchedule } from "./event.schedule.js";
+import { lockUserAccount } from "../users/user-lock.js";
 import {
     IEventDocument,
     CreateEventInput,
@@ -116,6 +117,7 @@ export class EventService {
 
     static async registerForEvent(eventId: string, userId: string) {
         return Event.db.transaction(async (session) => {
+            await lockUserAccount(userId, session);
             const event = await Event.findByIdAndUpdate(eventId, { $inc: { registrationRevision: 1 } }, { session });
             if (!event) throw new Error("Event not found");
 

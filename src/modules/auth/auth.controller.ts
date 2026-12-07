@@ -2,13 +2,15 @@ import { Request, Response } from "express";
 import { AuthService } from "./auth.service.js";
 import { UserService } from "../users/user.service.js";
 import { RegisterInput, UpdateProfileInput } from "../users/user.types.js";
-import { uploadedMediaUrl } from "../../middlewares/upload.js";
+import { localProfileImageName, uploadedMediaUrl } from "../../middlewares/upload.js";
+import { unlink } from "node:fs/promises";
 import admin from "../../config/firebase.js";
 import { EventService } from "../events/event.service.js";
 import Donation from "../donations/donation.model.js";
 import { hasActiveSubscription } from "../subscriptions/subscription.service.js";
 import { User } from "../users/user.model.js";
 import { isObjectIdOrHexString } from "mongoose";
+import { setTimeout as delay } from "node:timers/promises";
 
 export class AuthController {
   /**
@@ -23,7 +25,7 @@ export class AuthController {
         return;
       }
       let identity;
-      try { identity = await admin.auth().verifyIdToken(token); }
+      try { identity = await admin.auth().verifyIdToken(token, true); }
       catch {
         res.status(401).json({ success: false, message: "Invalid Firebase token" });
         return;
@@ -107,6 +109,37 @@ export class AuthController {
     }
   }
 
+  static checkSession(req: Request, res: Response): void {
+    res.set("Cache-Control", "no-store");
+    res.status(req.userId && req.emailVerified === true ? 204 : 403).end();
+  }
+
+  static async logout(req: Request, res: Response): Promise<void> {
+    res.set("Cache-Control", "no-store");
+    const uid = req.userId;
+    if (!uid || req.emailVerified !== true) {
+      res.status(403).json({ success: false, message: "Sign in to your account first." });
+      return;
+    }
+
+    try {
+      // Firebase records revocation in whole seconds. Include sessions opened
+      // in the same second as the sign-out request.
+      await delay(1000 - (Date.now() % 1000));
+      await admin.auth().revokeRefreshTokens(uid);
+    } catch {
+      res.status(503).json({ success: false, message: "Couldn’t sign out all devices. Try again." });
+      return;
+    }
+
+    try {
+      await User.updateOne({ firebaseUid: uid }, { $set: { fcm_tokens: [] } });
+    } catch (error) {
+      console.error("Could not clear device notifications on logout:", error);
+    }
+    res.status(204).end();
+  }
+
   /**
    * GET /auth/profile
    */
@@ -133,6 +166,7 @@ export class AuthController {
    * PUT /auth/profile
    */
   static async updateProfile(req: Request, res: Response): Promise<void> {
+    let savedImage = false;
     try {
       const userId = req.userId!;
       const updateData: UpdateProfileInput = req.body ?? {};
@@ -156,6 +190,13 @@ export class AuthController {
         }
         allowedFields.phone_number = phone;
       }
+      if (!req.file && updateData.profile_image && localProfileImageName(updateData.profile_image)) {
+        const existing = await UserService.findByFirebaseId(userId);
+        if (existing?.profile_image !== updateData.profile_image) {
+          res.status(400).json({ success: false, message: "Upload the profile image as a file." });
+          return;
+        }
+      }
       if (updateData.profile_image)
         allowedFields.profile_image = updateData.profile_image;
       if (req.file) allowedFields.profile_image = uploadedMediaUrl(req.file, req);
@@ -164,7 +205,9 @@ export class AuthController {
         return;
       }
 
-      const user = await UserService.updateProfile(userId, allowedFields);
+      const user = req.file
+        ? await UserService.updateProfile(userId, allowedFields, req.file.filename)
+        : await UserService.updateProfile(userId, allowedFields);
 
       if (!user) {
         res.status(404).json({
@@ -174,6 +217,7 @@ export class AuthController {
         return;
       }
 
+      savedImage = Boolean(req.file);
       res.status(200).json({
         success: true,
         message: "Profile updated successfully",
@@ -185,6 +229,10 @@ export class AuthController {
         return;
       }
       res.status(500).json({ success: false, message: "Couldn’t save your profile." });
+    } finally {
+      if (req.file && !savedImage) {
+        await unlink(req.file.path).catch(() => {});
+      }
     }
   }
 

@@ -7,7 +7,8 @@ import { eligibleSubscriptionStatuses, SubscriptionStatus } from "../subscriptio
 import { User } from "../users/user.model.js";
 import { enqueueNotification } from "../notifications/notification.service.js";
 import { PaymentVerificationError, readChapaPaymentStatus } from "./chapa-verification.js";
-import { CheckoutConflict, lockPaymentAccount, startCheckout } from "./checkout.service.js";
+import { CheckoutConflict, startCheckout } from "./checkout.service.js";
+import { deletedPaymentAccount, lockUserAccount } from "../users/user-lock.js";
 import { PaymentPendingError } from "./payment-result.js";
 
 const unsettledPurchases = ["pending", "failed", "abandoned"] as const;
@@ -70,11 +71,17 @@ export const verifyBookPayment = async (reference: string) => {
   }
 
   const result = await Purchase.db.transaction(async (session) => {
-    await lockPaymentAccount(purchase.userId, session);
     const current = await Purchase.findById(purchase._id).session(session);
     if (!current) throw new PaymentVerificationError("Purchase not found");
     if (current.status === "completed") return "completed";
     if (current.status === "duplicate") return "duplicate";
+    if (current.userId === deletedPaymentAccount) {
+      await Purchase.updateOne({ _id: current._id }, {
+        status: "completed", paidAt: new Date(), checkoutState: "closed", $unset: { checkoutUrl: 1 },
+      }, { session });
+      return "completed";
+    }
+    await lockUserAccount(current.userId, session);
 
     const owned = await Purchase.exists({
       userId: current.userId, book: current.book, status: "completed",
@@ -145,15 +152,22 @@ export const verifySubscriptionPayment = async (reference: string) => {
   }
 
   const durationDays = subscription.durationDays ?? plan?.durationDays;
-  if (!durationDays || durationDays <= 0) throw new Error("Subscription duration is unavailable");
   const result = await Subscription.db.transaction(async (session) => {
-    await lockPaymentAccount(subscription.userId, session);
     const current = await Subscription.findById(subscription._id).session(session);
     if (!current) throw new PaymentVerificationError("Subscription not found");
     if (current.status === SubscriptionStatus.DUPLICATE) return "duplicate";
     if (current.paidAt || current.startDate) return "active";
 
     const now = new Date();
+    if (current.userId === deletedPaymentAccount) {
+      await Subscription.updateOne({ _id: current._id }, {
+        status: SubscriptionStatus.EXPIRED, paidAt: now, currency, checkoutState: "closed",
+        $unset: { checkoutUrl: 1 },
+      }, { session });
+      return "active";
+    }
+    if (!durationDays || durationDays <= 0) throw new Error("Subscription duration is unavailable");
+    await lockUserAccount(current.userId, session);
     const active = await Subscription.exists({
       userId: current.userId, plan: current.plan, ...paidSubscriptionPeriod(),
     }).session(session);

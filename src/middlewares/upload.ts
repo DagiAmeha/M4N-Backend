@@ -175,6 +175,32 @@ export function uploadedMediaUrl(file: Express.Multer.File, req: Request): strin
   return url.toString();
 }
 
+const profileImageFile = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.(?:jpg|png|webp|gif|avif)$/i;
+
+export function profileImagePath(filename: string): string | undefined {
+  if (profileImageFile.test(filename)) return path.join(publicUploadDir, "users", "profiles", filename);
+}
+
+export function localProfileImageName(reference?: string): string | undefined {
+  if (!reference) return undefined;
+  const bases = [process.env.UPLOAD_PUBLIC_URL, process.env.BASE_URL &&
+    `${process.env.BASE_URL.replace(/\/+$/, "")}/uploads`];
+  try {
+    const photo = new URL(reference);
+    for (const configured of bases) {
+      if (!configured) continue;
+      const base = new URL(configured);
+      const prefix = `${base.pathname.replace(/\/+$/, "")}/users/profiles/`;
+      if (photo.origin === base.origin && photo.pathname.startsWith(prefix)) {
+        const filename = photo.pathname.slice(prefix.length);
+        if (profileImageFile.test(filename)) return filename;
+      }
+    }
+  } catch {
+    return undefined;
+  }
+}
+
 export function uploadedBookFileRef(file: Express.Multer.File): string {
   const relative = path.relative(privateUploadDir, file.path).replace(/\\/g, "/");
   if (!/^books\/files\/[0-9a-f-]+\.pdf$/.test(relative)) {

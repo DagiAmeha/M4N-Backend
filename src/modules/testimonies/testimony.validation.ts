@@ -76,15 +76,4 @@ export class TestimonyValidator {
     return null;
   }
 
-  static validateCommentText(text: unknown): string | null {
-    if (typeof text !== "string" || text.trim().length < 1) {
-      return "comment text is required";
-    }
-
-    if (text.trim().length > 1000) {
-      return "comment text must not exceed 1000 characters";
-    }
-
-    return null;
-  }
 }

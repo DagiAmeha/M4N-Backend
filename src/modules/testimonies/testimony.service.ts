@@ -1,4 +1,5 @@
 import { Testimony } from "./testimony.model.js";
+import { lockUserAccount } from "../users/user-lock.js";
 import { CreateTestimonyInput, ITestimonyDocument, UpdateTestimonyInput } from "./testimony.types.js";
 
 export class TestimonyService {
@@ -65,17 +66,17 @@ export class TestimonyService {
   }
 
   static async likeTestimony(id: number, userId: string): Promise<ITestimonyDocument> {
-    const testimony = await Testimony.findOneAndUpdate(
-      { id, likes: { $ne: userId } },
-      { $addToSet: { likes: userId } },
-      { new: true },
-    );
-
-    if (testimony) return testimony;
-
-    const existing = await Testimony.findOne({ id });
-    if (!existing) throw new Error("Testimony not found");
-    throw new Error("Already liked");
+    return Testimony.db.transaction(async (session) => {
+      await lockUserAccount(userId, session);
+      const testimony = await Testimony.findOneAndUpdate(
+        { id, likes: { $ne: userId } },
+        { $addToSet: { likes: userId } },
+        { new: true, session },
+      );
+      if (testimony) return testimony;
+      if (!await Testimony.exists({ id }).session(session)) throw new Error("Testimony not found");
+      throw new Error("Already liked");
+    });
   }
 
   static async unlikeTestimony(id: number, userId: string): Promise<ITestimonyDocument> {
@@ -92,29 +93,4 @@ export class TestimonyService {
     throw new Error("Not liked yet");
   }
 
-  static async addComment(
-    id: number,
-    input: { user_id: string; posted_by: string; text: string },
-  ): Promise<ITestimonyDocument> {
-    const testimony = await Testimony.findOneAndUpdate(
-      { id },
-      {
-        $push: {
-          comments: {
-            user_id: input.user_id,
-            posted_by: input.posted_by,
-            text: input.text,
-            created_at: new Date(),
-          },
-        },
-      },
-      { new: true },
-    );
-
-    if (!testimony) {
-      throw new Error("Testimony not found");
-    }
-
-    return testimony;
-  }
 }

@@ -8,6 +8,7 @@ import { adminOnly } from "../../middlewares/admin.middleware.js";
 import { paymentResultUrl, PaymentPendingError } from "../payments/payment-result.js";
 import { PaymentVerificationError, verifyChapaTransaction } from "../payments/chapa-verification.js";
 import { enqueueNotification } from "../notifications/notification.service.js";
+import { deletedPaymentAccount, lockUserAccount } from "../users/user-lock.js";
 
 const router = Router();
 
@@ -62,9 +63,12 @@ router.post("/initialize", authMiddleware, async (req, res) => {
     );
     const checkoutUrl = response.data?.data?.checkout_url;
     if (!checkoutUrl) throw new Error("Chapa returned no checkout URL");
-    await Donation.create({
-      userId: req.userId, amount, currency: "ETB", paymentRef: txRef,
-      message: typeof req.body.message === "string" ? req.body.message.slice(0, 1000) : "",
+    await Donation.db.transaction(async (session) => {
+      await lockUserAccount(user.firebaseUid, session);
+      await Donation.create([{
+        userId: user.firebaseUid, amount, currency: "ETB", paymentRef: txRef,
+        message: typeof req.body.message === "string" ? req.body.message.slice(0, 1000) : "",
+      }], { session });
     });
     return res.json({ checkoutUrl });
   } catch (error) {
@@ -90,16 +94,16 @@ export async function verifyDonationPayment(reference: string) {
   }
 
   await Donation.db.transaction(async (session) => {
-    const updated = await Donation.updateOne(unsettled, {
+    const updated = await Donation.findOneAndUpdate(unsettled, {
       status: "completed", paidAt: new Date(),
-    }, { session });
-    if (updated.modifiedCount) {
-      await User.updateOne({ firebaseUid: donation.userId }, {
-        $inc: { total_donations: donation.amount },
+    }, { session, new: true });
+    if (updated && updated.userId !== deletedPaymentAccount) {
+      await User.updateOne({ firebaseUid: updated.userId }, {
+        $inc: { total_donations: updated.amount },
       }, { session });
       await enqueueNotification({
         id: "donation-paid:" + reference,
-        type: "donation", userId: donation.userId,
+        type: "donation", userId: updated.userId,
         title: "Donation confirmed",
         body: "Thank you for your support. Your receipt is in Payment History.",
       }, session);

@@ -2,6 +2,7 @@ import { UserService } from "../users/user.service.js";
 import { RegisterInput, IUserResponse } from "../users/user.types.js";
 import admin from "../../config/firebase.js";
 import { User } from "../users/user.model.js";
+import AccountDeletion from "./account-deletion.model.js";
 
 export interface AuthResult {
   user: IUserResponse;
@@ -13,6 +14,9 @@ export class AuthService {
    * Register a new user
    */
   static async createUser(data: RegisterInput) {
+    if (data.firebaseUid && await AccountDeletion.exists({ _id: data.firebaseUid })) {
+      throw new Error("This account is being deleted");
+    }
     // 1. Check if user already exists in MongoDB
     const existingUser = await User.findOne({
       $or: [{ email: data.email }, { username: data.username }],
@@ -33,7 +37,7 @@ export class AuthService {
   static async verifySession(idToken: string) {
     try {
       // 1. Verify the token with Firebase Admin
-      const decodedToken = await admin.auth().verifyIdToken(idToken);
+      const decodedToken = await admin.auth().verifyIdToken(idToken, true);
       const firebaseId = decodedToken.uid;
 
       // 2. Fetch the full user profile from database using the firebaseId

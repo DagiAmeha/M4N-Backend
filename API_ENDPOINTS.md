@@ -77,6 +77,23 @@ curl -X POST https://church-backend-s1rb.onrender.com/api/auth/session \
   -d '{ "idToken": "<firebase_id_token>" }'
 ```
 
+### `GET /api/auth/session` (Protected)
+
+Checks the verified Firebase session and returns `204 No Content`. A revoked
+session returns `401` with `code: "SESSION_REVOKED"`.
+
+### `POST /api/auth/logout` (Protected)
+
+Revokes Firebase sessions for the authenticated account on all devices. Send
+the current Firebase ID token in the Authorization header. Success returns
+`204 No Content`.
+
+### `DELETE /api/auth/account` (Firebase)
+
+Send a Firebase ID token issued for a sign-in or reauthentication within five minutes. The endpoint uses the token's UID and accepts no target account in the request. It returns `202` after removing the member profile and linked activity and saving a cleanup request for Firebase and hosted profile files. An expired or revoked token returns `401`, and an older sign-in returns `403`.
+
+Deletion removes event registrations, notification records, device tokens, likes, and legacy comments. Transaction references, amounts, dates, and statuses remain available for reconciliation with the member identifier and donation note removed. Firebase and file cleanup retry automatically if interrupted. The app and the web portal use the same endpoint.
+
 ### `GET /api/auth/profile` (Protected)
 
 Returns current user profile.
@@ -402,6 +419,8 @@ curl -X POST https://church-backend-s1rb.onrender.com/api/events/<event_id>/regi
 
 ### `GET /api/testimonies`
 
+List, search, and detail responses include `like_count` and `is_liked`. A valid optional Firebase token supplies the current viewer for `is_liked`. Responses omit member IDs and legacy comments.
+
 Query params:
 
 - `page` (optional, positive integer, default `1`)
@@ -428,12 +447,6 @@ Like testimony.
 ### `DELETE /api/testimonies/:id/like` (Protected)
 
 Unlike testimony.
-
-### `POST /api/testimonies/:id/comment` (Protected)
-
-Body:
-
-- `text` (required, 1..1000 chars)
 
 ### Admin
 

@@ -67,6 +67,8 @@ jest.unstable_mockModule("../src/config/firebase.js", () => ({
 jest.unstable_mockModule("../src/middlewares/upload.js", () => ({
   upload: { single: () => (_req: any, _res: any, next: any) => next() },
   uploadedMediaUrl: jest.fn(),
+  localProfileImageName: jest.fn(),
+  profileImagePath: jest.fn(),
 }));
 
 jest.unstable_mockModule("../src/modules/events/event.service.js", () => ({

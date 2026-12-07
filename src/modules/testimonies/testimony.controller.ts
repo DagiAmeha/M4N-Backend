@@ -2,7 +2,6 @@ import { Request, Response } from "express";
 import { TestimonyService } from "./testimony.service.js";
 import { CreateTestimonyInput, UpdateTestimonyInput } from "./testimony.types.js";
 import { TestimonyValidator } from "./testimony.validation.js";
-import { UserService } from "../users/user.service.js";
 import { uploadedMediaUrl } from "../../middlewares/upload.js";
 
 const parseIntegerId = (idParam: string): number | null => {
@@ -14,11 +13,13 @@ const parseIntegerId = (idParam: string): number | null => {
   return parsed;
 };
 
-const toResponseData = (testimony: any) => {
+const toResponseData = (testimony: any, viewerId?: string) => {
+  const { comments: _storedComments, likes: savedLikes, ...data } = testimony;
+  const likes = Array.isArray(savedLikes) ? savedLikes : [];
   return {
-    ...testimony,
-    like_count: Array.isArray(testimony.likes) ? testimony.likes.length : 0,
-    comment_count: Array.isArray(testimony.comments) ? testimony.comments.length : 0,
+    ...data,
+    like_count: likes.length,
+    is_liked: viewerId !== undefined && likes.includes(viewerId),
   };
 };
 
@@ -88,7 +89,7 @@ export class TestimonyController {
 
       res.status(200).json({
         success: true,
-        data: testimonies.map((testimony) => toResponseData(testimony.toObject())),
+        data: testimonies.map((testimony) => toResponseData(testimony.toObject(), req.userId)),
         pagination: {
           total,
           page,
@@ -115,7 +116,7 @@ export class TestimonyController {
         return;
       }
 
-      res.status(200).json({ success: true, data: toResponseData(testimony.toObject()) });
+      res.status(200).json({ success: true, data: toResponseData(testimony.toObject(), req.userId) });
     } catch (error) {
       res.status(500).json({ success: false, message: "Failed to fetch testimony" });
     }
@@ -148,7 +149,7 @@ export class TestimonyController {
 
       res.status(200).json({
         success: true,
-        data: testimonies.map((testimony) => toResponseData(testimony.toObject())),
+        data: testimonies.map((testimony) => toResponseData(testimony.toObject(), req.userId)),
         pagination: {
           total,
           page,
@@ -278,7 +279,7 @@ export class TestimonyController {
       }
 
       const testimony = await TestimonyService.likeTestimony(id, req.userId);
-      res.status(200).json({ success: true, data: toResponseData(testimony.toObject()) });
+      res.status(200).json({ success: true, data: toResponseData(testimony.toObject(), req.userId) });
     } catch (error) {
       if (error instanceof Error && error.message === "Testimony not found") {
         res.status(404).json({ success: false, message: error.message });
@@ -308,7 +309,7 @@ export class TestimonyController {
       }
 
       const testimony = await TestimonyService.unlikeTestimony(id, req.userId);
-      res.status(200).json({ success: true, data: toResponseData(testimony.toObject()) });
+      res.status(200).json({ success: true, data: toResponseData(testimony.toObject(), req.userId) });
     } catch (error) {
       if (error instanceof Error && error.message === "Testimony not found") {
         res.status(404).json({ success: false, message: error.message });
@@ -324,40 +325,4 @@ export class TestimonyController {
     }
   }
 
-  static async commentOnTestimony(req: Request<{ id: string }>, res: Response): Promise<void> {
-    try {
-      const id = parseIntegerId(req.params.id);
-      if (!id) {
-        res.status(400).json({ success: false, message: "id must be a positive integer" });
-        return;
-      }
-
-      if (!req.userId) {
-        res.status(401).json({ success: false, message: "Unauthorized" });
-        return;
-      }
-
-      const validationError = TestimonyValidator.validateCommentText(req.body?.text);
-      if (validationError) {
-        res.status(400).json({ success: false, message: validationError });
-        return;
-      }
-
-      const user = await UserService.findByFirebaseId(req.userId);
-      const testimony = await TestimonyService.addComment(id, {
-        user_id: req.userId,
-        posted_by: user?.username ?? "Anonymous",
-        text: req.body.text.trim(),
-      });
-
-      res.status(201).json({ success: true, data: toResponseData(testimony.toObject()) });
-    } catch (error) {
-      if (error instanceof Error && error.message === "Testimony not found") {
-        res.status(404).json({ success: false, message: error.message });
-        return;
-      }
-
-      res.status(400).json({ success: false, message: "Failed to post comment" });
-    }
-  }
 }

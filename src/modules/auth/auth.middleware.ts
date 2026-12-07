@@ -45,11 +45,22 @@ export const authMiddleware = async (
 		}
 
 		// Try Firebase ID token
-		const decodedToken = await admin.auth().verifyIdToken(token);
+		const decodedToken = await admin.auth().verifyIdToken(token, true);
 		req.userId = decodedToken.uid;
 		req.emailVerified = decodedToken.email_verified === true;
 		next();
 	} catch (error) {
+		const code = typeof error === "object" && error !== null && "code" in error
+			? error.code
+			: undefined;
+		if (code === "auth/id-token-revoked" || code === "auth/user-disabled" || code === "auth/user-not-found") {
+			res.status(401).json({
+				success: false,
+				code: "SESSION_REVOKED",
+				message: "Your session has ended. Please sign in again.",
+			});
+			return;
+		}
 		res.status(401).json({
 			success: false,
 			message: "Invalid or expired token",

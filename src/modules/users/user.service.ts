@@ -61,8 +61,12 @@ export class UserService {
   static async updateProfile(
     userId: string,
     updateData: UpdateProfileInput,
+    uploadedImage?: string,
   ): Promise<IUserDocument | null> {
-    return User.findOneAndUpdate({ firebaseUid: userId }, updateData, {
+    return User.findOneAndUpdate({ firebaseUid: userId }, {
+      $set: updateData,
+      ...(uploadedImage && { $addToSet: { profileImageFiles: uploadedImage } }),
+    }, {
       new: true,
       runValidators: true,
     });

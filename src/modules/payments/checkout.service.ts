@@ -1,7 +1,7 @@
 import axios from "axios";
 import { randomUUID } from "node:crypto";
 import type { ClientSession, Model, QueryFilter } from "mongoose";
-import { User } from "../users/user.model.js";
+import { lockUserAccount } from "../users/user-lock.js";
 import { CheckoutNotFoundError, CheckoutUnpaidError } from "./chapa-verification.js";
 import { PaymentPendingError } from "./payment-result.js";
 
@@ -45,15 +45,6 @@ const initializationWindow = 60_000;
 // Chapa permits retries on the same checkout for up to one hour.
 const checkoutRetryWindow = 60 * 60_000;
 
-export async function lockPaymentAccount(userId: string, session: ClientSession) {
-  const result = await User.updateOne(
-    { firebaseUid: userId },
-    { $inc: { subscriptionRevision: 1 } },
-    { session, timestamps: false },
-  );
-  if (!result.matchedCount) throw new Error("Account profile not found");
-}
-
 const inProgress = () => new CheckoutConflict(
   "CHECKOUT_IN_PROGRESS", "A payment is in progress. Please try again shortly.",
 );
@@ -86,7 +77,7 @@ export async function startCheckout<T extends CheckoutAttempt>(
 
   for (let i = 0; i < 5; i += 1) {
     const previous = await model.db.transaction(async (session) => {
-      await lockPaymentAccount(customer.userId, session);
+      await lockUserAccount(customer.userId, session);
       if (await model.exists({ $and: [scope, owned()] }).session(session)) throw conflict;
       const attempt = await model.findOne(open).select("+checkoutUrl +checkoutState")
         .sort({ createdAt: 1 }).session(session).lean<CheckoutAttempt>();

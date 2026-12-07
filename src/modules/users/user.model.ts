@@ -47,6 +47,7 @@ const userSchema = new Schema<IUserDocument>(
       type: String,
       default: null,
     },
+    profileImageFiles: { type: [String], default: [], select: false },
     phone_number: {
       type: String,
       required: [true, "Phone number is required"],

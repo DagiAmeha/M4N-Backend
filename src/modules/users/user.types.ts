@@ -12,6 +12,7 @@ export interface IUser {
   fcm_tokens?: string[];
   is_admin: boolean;
   profile_image?: string;
+  profileImageFiles?: string[];
   phone_number: string;
   total_donations: number;
   createdAt: Date;
